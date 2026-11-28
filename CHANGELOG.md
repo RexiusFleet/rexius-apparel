@@ -4,8 +4,11 @@ What changed, newest first, for anything a user or accountant could notice. The 
 
 Entries before 2026-11-28 were rebuilt from `git log` and are a summary, not a full list. Changes to **stock, cost, charges, reports or permissions** are marked ⚑ so they are easy to find.
 
-## Not yet released
-
+## 2026-11-28
+### Fixed
+- A coding report test that failed about one run in four. The test was at fault, not the report: it now records its dated check outs without a login, so the dates are kept.
+### Changed
+- The vendor example in the manual and the spread test is made up.
 ### Documentation
 - Added one shared set of instructions (`AGENTS.md`) with pointer files for Claude and Gemini, and a documentation set: `SPEC.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `HANDOFF.md`, this file, `docs/` and `notes/`. No change to the app.
 

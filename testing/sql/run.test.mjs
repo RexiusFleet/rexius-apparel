@@ -232,7 +232,13 @@ async function codingSetup() {
   const { s, admin, tx } = c;
   await tx("receive", 100);
   const invoice = async (total, setup = 0) => (await s.one("insert into apparel.invoices (vendor, doc_type, invoice_no, total, setup_fees, file_path, file_name, uploaded_by) values ('Acme', 'invoice', $4, $1, $2, gen_random_uuid()::text, 'f.pdf', $3) returning id", [total, setup, admin, "A" + total])).id;
-  const out = (qty, day, dept = c.dept20) => tx("checkout", -qty, { department_id: dept, created_at: `2026-11-${String(day).padStart(2, "0")}T12:00:00Z` });
+  // Recorded with no login, so the day given is kept. Signed in, the database would put the current time on
+  // each one, and check outs made in the same millisecond here would then come out in no fixed order.
+  const out = async (qty, day, dept = c.dept20) => {
+    await s.login(null);
+    try { return await tx("checkout", -qty, { department_id: dept, created_at: `2026-11-${String(day).padStart(2, "0")}T12:00:00Z` }); }
+    finally { await s.login(admin); }
+  };
   const report = async (id, save = false) => (await s.one("select apparel.coding_report($1, $2) r", [id, save])).r;
   const sums = (r) => Number(r.report.setup_fees) + Number(r.report.charges_total) + Number(r.report.gap) + Number(r.report.stock_up);
   await s.login(admin);
