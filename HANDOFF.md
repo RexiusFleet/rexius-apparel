@@ -2,17 +2,17 @@
 
 A snapshot, rewritten whenever the state changes. It is not a history; that is [CHANGELOG.md](CHANGELOG.md) and `git log`.
 
-**Updated:** 2026-11-28, by Claude Code on branch `claude/rexius-ai-agnostic-framework-a57a05`.
+**Updated:** 2026-11-28, by Claude Code.
 
 ## State of the app
 
-- Live and in daily use at https://rexiusfleet.github.io/rexius-apparel/, from `main` at commit `9c379fb` (2026-11-26).
+- Live and in daily use at https://rexiusfleet.github.io/rexius-apparel/, from `main`. The page itself last changed on 2026-11-26.
 - The database, the three Edge Functions and the page are in step as far as the repository shows. The last SQL file is `20261127120000_checkout_cost_from_database.sql`. The repository can't confirm it has been run on the live project; the owner knows.
 - No known bugs are recorded.
 
 ## Just done
 
-- **Shared documentation set** (this branch, not yet committed or merged): `AGENTS.md` as the one set of instructions, `CLAUDE.md` and `GEMINI.md` reduced to pointers, plus `SPEC.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `CHANGELOG.md`, `docs/` and `notes/`. No code, SQL or configuration changed.
+- **Shared documentation set**, merged to `main` on 2026-11-28: `AGENTS.md` as the one set of instructions, `CLAUDE.md` and `GEMINI.md` reduced to pointers, plus `SPEC.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `CHANGELOG.md`, `docs/` and `notes/`. No code, SQL or configuration changed.
 - Before that, on `main`: the database now sets every check out's cost and time; libraries are fingerprinted; saved SQL tests were added; backups were documented.
 
 ## In progress
@@ -21,10 +21,9 @@ Nothing else. The other local `claude/…` branches and worktrees are all behind
 
 ## Needs the owner next
 
-1. Review this documentation set and say whether to commit it. Committing it to `main` publishes it, like everything else in the repository.
-2. Fill in the *not recorded* owners in [docs/OPERATIONS.md](docs/OPERATIONS.md).
-3. Take the accounting questions in [ROADMAP.md](ROADMAP.md) (1 to 5) to accounting.
-4. Decide about the vendor example in the manual (ROADMAP 17).
+1. Fill in the *not recorded* owners in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+2. Take the accounting questions in [ROADMAP.md](ROADMAP.md) (1 to 5) to accounting.
+3. Decide about the vendor example in the manual (ROADMAP 17).
 
 ## Things the next person should know
 
@@ -40,4 +39,4 @@ When a branch holds unmerged work, list it here with one line on its state, and 
 
 | Branch | State |
 |---|---|
-| `claude/rexius-ai-agnostic-framework-a57a05` | Documentation set, uncommitted, awaiting the owner's review. The same files were copied, uncommitted, into the main checkout on the owner's Mac |
+| None | |
