@@ -29,7 +29,7 @@ Nothing else. The other local `claude/…` branches and worktrees are all behind
 
 - **The repository is public and Pages serves all of it.** Nothing real goes in any file.
 - **The page can only be tried against the live database.** There is no staging copy. Use Test mode, or block network requests.
-- **The SQL tests need `npm install` in `testing/sql` first.** They were not run for this documentation work because the packages weren't installed; the two Node tests were run and passed.
+- **The SQL tests need `npm install` in `testing/sql` first**, once per copy of the repository. All three test files were run on 2026-11-28 and passed (22 SQL tests).
 - **Gaps that look like bugs but are open decisions:** stock can go below zero; undo deletes; a check out can be saved twice on a lost reply; the saved-report lock is in the page only. See [docs/INVENTORY.md](docs/INVENTORY.md). Don't fix them without being asked.
 - **Tool support for `AGENTS.md` hasn't been tried in this repository yet.** Claude Code and Gemini CLI should load it through the `@AGENTS.md` import in `CLAUDE.md` and `GEMINI.md`; Codex, Cursor and Copilot are documented as reading `AGENTS.md` directly; Antigravity is unconfirmed. The first session in each tool should check it can see the rules, and note the result here.
 
