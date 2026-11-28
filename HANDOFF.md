@@ -23,7 +23,7 @@ Nothing else. The other local `claude/…` branches and worktrees are all behind
 
 1. Fill in the *not recorded* owners in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 2. Take the accounting questions in [ROADMAP.md](ROADMAP.md) (1 to 5) to accounting.
-3. Decide about the vendor example in the manual (ROADMAP 17).
+3. Decide whether the old vendor example left in the git history matters (ROADMAP 17).
 
 ## Things the next person should know
 

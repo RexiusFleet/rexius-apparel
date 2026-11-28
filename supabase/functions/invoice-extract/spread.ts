@@ -8,7 +8,7 @@ export function normKey(s: string | null | undefined): string {
   return (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/** A vendor's name without punctuation or company endings, so "Eugene Silkscreen, Inc." and "Eugene Silkscreen" agree. */
+/** A vendor's name without punctuation or company endings, so "Sample Screen Printing, Inc." and "Sample Screen Printing" agree. */
 export function normVendor(s: string | null | undefined): string {
   let t = normKey(s).replace(/&/g, " and ").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
   for (let prev = ""; prev !== t; ) { prev = t; t = t.replace(/ (inc|incorporated|llc|ltd|limited|co|corp|corporation|company)$/, "").trim(); }

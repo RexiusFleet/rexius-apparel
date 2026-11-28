@@ -34,7 +34,7 @@ None recorded. The owner adds items here when they are decided.
 | 14 | Who at Rexius owns and can recover the Supabase, Anthropic and Gmail accounts? | Management, IT | [OPERATIONS](docs/OPERATIONS.md) |
 | 15 | Is reading vendor documents with the Claude API approved, and which AI coding tools are approved for this repository? | IT, management | Same |
 | 16 | How long must check out and charge records be kept? | Accounting | [SECURITY-PRIVACY](docs/SECURITY-PRIVACY.md) |
-| 17 | Should the vendor example in the public manual be replaced with a made-up one? | Owner | Same |
+| 17 | A possibly real vendor example was replaced in the files on 2026-11-28 but is still in the git history. Does that matter enough to rewrite history? | Owner, IT | Same |
 | 18 | Should the repository stay public? | Owner, IT | [DEPLOYMENT](docs/DEPLOYMENT.md) |
 
 ## Proposed, not approved

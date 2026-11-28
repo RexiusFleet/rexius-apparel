@@ -70,7 +70,7 @@ The repository is public and GitHub Pages serves all of it. Anyone on the intern
 
 - Nothing confidential goes in the repository. See [AGENTS.md](../AGENTS.md).
 - The app's protection is the database's rules, not secrecy about how it works.
-- The manual (`README.md`) currently gives one worked example that names a vendor, an invoice number and prices. **It looks like a real invoice.** The owner should decide whether to replace it with a made-up one.
+- A worked invoice example that looked real (a vendor name, an invoice number and prices) was replaced with made-up ones on 2026-11-28, in the manual, in `spread.test.ts` and in a comment in `spread.ts`. The old text is still in the repository's history.
 
 ## Sharing a Supabase project
 
@@ -110,4 +110,4 @@ A separate schema keeps tables from colliding. It isn't a security wall against 
 5. Shared project: one service-role key and one set of administrators for two apps.
 6. No change-your-own-password screen was found.
 7. `low-stock-alert` is open to any caller. It can't be made to send anything not queued, but it can be called repeatedly.
-8. A possibly real vendor example in the public manual.
+8. A possibly real vendor name and invoice figures remain in the repository's history.

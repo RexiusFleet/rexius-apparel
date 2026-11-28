@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
 import { aliasKey, baseSku, normDesign, normSize, normVendor, round2, spreadCharges, type Charge } from "./spread.ts";
 
-// Invoice 66123: 25 tees at 9.35 and 15 hoodies at 22.95; logos 150.00 + 180.00; set-up 45.00. Total 953.00.
+// A made-up invoice: 20 tees at 10.40 and 30 hoodies at 21.15; logos 120.00 + 155.00; set-up 30.00. Total 1,147.50.
 const charges: Charge[] = [
-  { description: "1C FF Sprout Logo", kind: "decoration", amount: 150 },
-  { description: "2C FB Rexius Logo", kind: "decoration", amount: 180 },
-  { description: "Screen Set Up for Reorder", kind: "setup", amount: 45 },
+  { description: "1C front logo", kind: "decoration", amount: 120 },
+  { description: "2C back logo", kind: "decoration", amount: 155 },
+  { description: "Screen Set Up for Reorder", kind: "setup", amount: 30 },
 ];
-const r = spreadCharges([{ qty: 25, unit_cost: 9.35 }, { qty: 15, unit_cost: 22.95 }], charges);
-assert.equal(r.summary.decoration_total, 330);
-assert.equal(r.summary.setup_total, 45);
-assert.equal(r.summary.units, 40);
+const r = spreadCharges([{ qty: 20, unit_cost: 10.4 }, { qty: 30, unit_cost: 21.15 }], charges);
+assert.equal(r.summary.decoration_total, 275);
+assert.equal(r.summary.setup_total, 30);
+assert.equal(r.summary.units, 50);
 assert.equal(r.summary.grouped, false);
-assert.equal(r.lines[0].decoration_per_unit, 8.25);
-assert.equal(r.lines[0].base_unit_cost, 9.35);
-assert.equal(r.lines[0].unit_cost, 17.6);    // set-up is not in item cost
-assert.equal(r.lines[1].unit_cost, 31.2);
-assert.equal(round2(25 * 17.6 + 15 * 31.2 + 45), 953);
+assert.equal(r.lines[0].decoration_per_unit, 5.5);
+assert.equal(r.lines[0].base_unit_cost, 10.4);
+assert.equal(r.lines[0].unit_cost, 15.9);    // set-up is not in item cost
+assert.equal(r.lines[1].unit_cost, 26.65);
+assert.equal(round2(20 * 15.9 + 30 * 26.65 + 30), 1147.5);
 
 // A grouped invoice: logo charges stay with their own order's pieces.
 const g = spreadCharges(
@@ -36,8 +36,8 @@ assert.equal(spreadCharges([{ qty: 5, unit_cost: 10 }], []).lines[0].unit_cost, 
 assert.equal(spreadCharges([{ qty: 0, unit_cost: 10 }], [{ description: "x", kind: "decoration", amount: 20 }]).summary.unassigned, 20);
 assert.equal(spreadCharges([{ qty: 2, unit_cost: null }], [{ description: "x", kind: "decoration", amount: 20 }]).lines[0].unit_cost, null);
 assert.equal(spreadCharges([{ qty: 3, unit_cost: null }], [{ description: "Set-up", kind: "setup", amount: 20 }]).summary.setup_total, 20);
-// Rounding to the cent: 9.35 + 375/40 = 18.725 -> 18.73
-assert.equal(spreadCharges([{ qty: 40, unit_cost: 9.35 }], [{ description: "x", kind: "decoration", amount: 375 }]).lines[0].unit_cost, 18.73);
+// Rounding to the cent: 10.35 + 375/40 = 19.725 -> 19.73
+assert.equal(spreadCharges([{ qty: 40, unit_cost: 10.35 }], [{ description: "x", kind: "decoration", amount: 375 }]).lines[0].unit_cost, 19.73);
 
 // Sizes
 for (const [a, b] of [["LG", "L"], ["Large", "l"], ["4X", "4XL"], ["XXL", "2X"], ["x-large", "XL"], ["Youth M", "YM"], ["OSFA", "OS"]]) assert.equal(normSize(a), normSize(b), `${a} vs ${b}`);
@@ -70,10 +70,10 @@ assert.notEqual(aliasKey("2400", "x", "Safety Green", "M", "18054"), aliasKey("2
 assert.equal(aliasKey(null, "Hi-Vis Vest", null, null, null), "hi-vis vest");
 assert.equal(aliasKey(null, null, "Green", "M", null), "");
 // Vendors
-assert.equal(normVendor("Eugene Silkscreen, Inc."), "eugene silkscreen");
-assert.equal(normVendor("EUGENE SILKSCREEN INC"), "eugene silkscreen");
-assert.equal(normVendor("Eugene  Silkscreen"), "eugene silkscreen");
+assert.equal(normVendor("Sample Screen Printing, Inc."), "sample screen printing");
+assert.equal(normVendor("SAMPLE SCREEN PRINTING INC"), "sample screen printing");
+assert.equal(normVendor("Sample  Screen Printing"), "sample screen printing");
 assert.equal(normVendor("Smith & Sons Co., LLC"), "smith and sons");
-assert.equal(normVendor("Coburg Company Store Inc."), "coburg company store");
+assert.equal(normVendor("Riverbend Company Store Inc."), "riverbend company store");
 assert.equal(normVendor(""), "");
 console.log("spread tests passed");
