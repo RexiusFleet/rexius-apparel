@@ -5,6 +5,8 @@ What changed, newest first, for anything a user or accountant could notice. The 
 Entries before 2026-11-28 were rebuilt from `git log` and are a summary, not a full list. Changes to **stock, cost, charges, reports or permissions** are marked ⚑ so they are easy to find.
 
 ## 2026-11-28
+### Added
+- GitHub runs the saved tests on every push and shows a tick or a cross on the commit. No change to the app.
 ### Fixed
 - A coding report test that failed about one run in four. The test was at fault, not the report: it now records its dated check outs without a login, so the dates are kept.
 ### Changed

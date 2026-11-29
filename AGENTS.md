@@ -65,7 +65,7 @@ Known gaps in these protections (for example, undo deletes the row, and stock ca
 
 The owner runs every live step themselves. An agent prepares files and gives instructions.
 
-- **Page:** commit and push to `main`, only when the owner says so. `.githooks/pre-commit` stamps `<meta name="app-version">` on any commit that changes `index.html` (turn it on once per clone: `git config core.hooksPath .githooks`). Never set the stamp by hand.
+- **Page:** commit and push to `main`, only when the owner says so. If GitHub refuses the push because the tests haven't passed for that commit, push the work branch first, wait for the green **Tests** tick, then push `main` ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). `.githooks/pre-commit` stamps `<meta name="app-version">` on any commit that changes `index.html` (turn it on once per clone: `git config core.hooksPath .githooks`). Never set the stamp by hand.
 - **SQL:** the owner pastes the file into Supabase's SQL Editor and runs it.
 - **Edge Functions:** the owner runs `supabase functions deploy <name> --no-verify-jwt` from the repo folder.
 - **Secrets:** the owner runs `supabase secrets set NAME=value`. Values never go in files or chat.
@@ -92,7 +92,7 @@ None of these touch the live project.
 - `node testing/sql/run.test.mjs` (once: `npm install` in `testing/sql`). Builds the whole database in memory from the SQL files and checks permissions, costs, alerts, overflow and coding reports. **Add a test there with any SQL change.**
 - Sample documents: `testing/test-packing-slip.pdf` and `testing/test-invoice.pdf`, rebuilt by `python3 testing/make_test_documents.py`.
 
-There is no local Deno, no automated browser test and no CI. See [docs/TESTING.md](docs/TESTING.md).
+GitHub runs the three commands by itself on every push and pull request (`.github/workflows/tests.yml`, shown as **Tests** on the commit). Run them yourself first anyway. There is no local Deno and no automated browser test. See [docs/TESTING.md](docs/TESTING.md).
 
 ## Git
 

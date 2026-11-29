@@ -10,7 +10,7 @@ Last reviewed 2026-11-28.
 
 ## Approved and waiting
 
-None recorded. The owner adds items here when they are decided.
+- **Protection on `main`** (no force-push, no delete, tests must pass first). Chosen by the owner on 2026-11-28. Waiting for an admin of the GitHub repository to switch it on; the steps are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Decisions needed
 
@@ -57,7 +57,6 @@ None recorded. The owner adds items here when they are decided.
 ### For safety and reliability
 
 - Enforce the saved-report lock in the database.
-- Branch protection on `main`, and a CI job that runs the three test commands.
 - A stand-alone demo copy of the page on made-up data, so agents and reviewers never need the live project.
 - Rehearse a restore from backup into a new project.
 - Limit how often `low-stock-alert` can be called.

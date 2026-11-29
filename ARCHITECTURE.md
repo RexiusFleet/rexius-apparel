@@ -103,6 +103,6 @@ Why the Supabase project is shared, and why Gmail rather than another mail servi
 - The matching keys exist twice and must be kept identical by hand.
 - Old migrations can't all be re-run safely, and one fails silently (README, Tests).
 - `sql_history/` holds superseded files; only `apparel_schema_public.sql` is still used, for building a new database.
-- No staging copy, no CI, no branch protection.
+- No staging copy. The saved tests run on GitHub on every push, but nothing tests the page, and protection on `main` was chosen but not yet switched on as of 2026-11-28 ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 - The function address for alerts is written into a SQL file.
 - No offline use.

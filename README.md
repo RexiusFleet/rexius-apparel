@@ -429,6 +429,8 @@ Stock isn't stored as a number anywhere: it is the sum of every row in `apparel.
 
 None of these touch the live Supabase project.
 
+GitHub also runs all three by itself on every push and pull request, and shows a green tick or a red cross beside the commit (the **Tests** job, `.github/workflows/tests.yml`). Click the mark to see which test failed.
+
 - **Document reading and email wording** (plain Node, nothing to install):
   - `node supabase/functions/invoice-extract/spread.test.ts`
   - `node supabase/functions/low-stock-alert/message.test.ts`

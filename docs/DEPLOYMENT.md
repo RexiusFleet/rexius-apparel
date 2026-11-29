@@ -12,7 +12,7 @@ How changes reach the live app, and how to get back from a bad one. The step-by-
 | Secrets | `supabase secrets set NAME=value` | Same |
 
 - **Repository:** `RexiusFleet/rexius-apparel` on GitHub, public. `main` is the only production branch.
-- **No build and no CI.** Nothing runs tests before a push goes live. Run the saved tests yourself first ([TESTING.md](TESTING.md)).
+- **No build.** GitHub runs the saved tests on every push (the **Tests** job, `.github/workflows/tests.yml`), but that job only reports: it doesn't publish anything and, until the protection below is switched on, it doesn't stop a push going live. Run the saved tests yourself first ([TESTING.md](TESTING.md)).
 - **Order for a feature that needs all three:** SQL, then the function, then the page. Each README section gives its own order.
 
 ## Which commands touch what
@@ -44,15 +44,31 @@ A private repository wouldn't change what Pages serves, and Pages on a private r
 
 | Safeguard | Status |
 |---|---|
-| "Push only when the owner says so" | Written in AGENTS.md. **Not enforced.** No branch protection was visible on `main` when checked on 2026-11-28 |
-| Tests before release | Written down. Not enforced |
+| "Push only when the owner says so" | Written in AGENTS.md. **Not enforced**, and protection wouldn't enforce it: anyone who can push can still push |
+| Tests before release | The **Tests** job runs on every push and shows a tick or a cross on the commit. **Not yet enforced:** no protection was on `main` when checked on 2026-11-28. See below |
+| No force-push to `main`, and `main` can't be deleted | **Not yet enforced.** See below |
 | Version stamp on the page | Enforced by a git hook, but only on a clone where `git config core.hooksPath .githooks` was run |
 | Libraries can't be swapped | Enforced by the browser (`integrity` fingerprints) |
 | SQL files safe to re-run | Checked by saved tests for the newest files; old ones mostly fail harmlessly, one does not (README, Tests) |
 | A destructive SQL file can't be run by mistake | **Not enforced.** The SQL Editor runs whatever is pasted |
 | Only admins change data | Enforced by the database |
 
-Worth the owner's consideration: branch protection on `main`, and a small CI job that runs the three test commands. Both are on the [ROADMAP.md](../ROADMAP.md); neither is set up.
+## Protection on `main`
+
+The owner chose this on 2026-11-28. It has to be switched on by an admin of the repository on GitHub (Settings → Rules → Rulesets); it wasn't on when this was written. When it is on, update the table above.
+
+- Nobody can force-push to `main` or delete it.
+- GitHub refuses a change to `main` unless the **Tests** job has passed for that exact commit.
+
+What that changes for a release:
+
+1. Commit on a work branch and push **that branch**.
+2. Wait for the green tick beside the commit on GitHub (about a minute).
+3. Push the same commit to `main`. Pages publishes as before.
+
+A red cross means a test failed: open the run from the cross to see which one, fix it, and push the branch again.
+
+The tests cover the database rules, the invoice spread and the alert wording. They don't open the page, so a green tick doesn't mean `index.html` works.
 
 ## Getting back from a bad change
 

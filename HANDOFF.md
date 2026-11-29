@@ -12,6 +12,7 @@ A snapshot, rewritten whenever the state changes. It is not a history; that is [
 
 ## Just done
 
+- **Tests run on GitHub** on every push and pull request since 2026-11-28 (`.github/workflows/tests.yml`, the **Tests** job).
 - **Shared documentation set**, merged to `main` on 2026-11-28: `AGENTS.md` as the one set of instructions, `CLAUDE.md` and `GEMINI.md` reduced to pointers, plus `SPEC.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `CHANGELOG.md`, `docs/` and `notes/`. No code, SQL or configuration changed.
 - Before that, on `main`: the database now sets every check out's cost and time; libraries are fingerprinted; saved SQL tests were added; backups were documented.
 
@@ -21,9 +22,10 @@ Nothing else. The other local `claude/…` branches and worktrees are all behind
 
 ## Needs the owner next
 
-1. Fill in the *not recorded* owners in [docs/OPERATIONS.md](docs/OPERATIONS.md).
-2. Take the accounting questions in [ROADMAP.md](ROADMAP.md) (1 to 5) to accounting.
-3. Decide whether the old vendor example left in the git history matters (ROADMAP 17).
+1. Have an admin of the GitHub repository switch on the protection for `main` chosen on 2026-11-28 ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The login used for development can push but isn't an admin. Until then a failed test doesn't stop a push.
+2. Fill in the *not recorded* owners in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+3. Take the accounting questions in [ROADMAP.md](ROADMAP.md) (1 to 5) to accounting.
+4. Decide whether the old vendor example left in the git history matters (ROADMAP 17).
 
 ## Things the next person should know
 

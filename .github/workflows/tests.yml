@@ -1,0 +1,43 @@
+# Runs the three saved test commands from AGENTS.md on every push and pull request.
+# None of them touch the live Supabase project: the SQL tests build the database in memory.
+# This job only reports. It doesn't publish the page; GitHub Pages does that by itself from main.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: testing/sql/package-lock.json
+
+      - name: Invoice spread tests
+        run: node supabase/functions/invoice-extract/spread.test.ts
+
+      - name: Low-stock message tests
+        run: node supabase/functions/low-stock-alert/message.test.ts
+
+      - name: Install the SQL test packages
+        run: npm ci
+        working-directory: testing/sql
+
+      - name: Database rule tests
+        run: node testing/sql/run.test.mjs

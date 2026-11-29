@@ -10,7 +10,7 @@ How changes are checked without touching live data. Commands are in [AGENTS.md](
 | Test mode inside the live app | Yes | Test items, departments and documents, kept apart by an `is_test` flag. **It runs on the live database**, beside real data |
 | A separate development or staging database | **No** | |
 | A copy of the page that runs on made-up data without Supabase | **No** | |
-| Automatic checks on push (CI) | **No** | |
+| Automatic checks on push (CI) | Yes, since 2026-11-28 | The **Tests** job on GitHub runs the three test files on every push and pull request. It doesn't touch Supabase. Whether a failure blocks `main` depends on the protection in [DEPLOYMENT.md](DEPLOYMENT.md) |
 | Automated browser tests | **No** | |
 | Linting, type checks, a build | No. There is no build step | |
 
