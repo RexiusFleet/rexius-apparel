@@ -18,6 +18,7 @@ Rexius Apparel is a live internal business app. It issues high-vis apparel, trac
 | Costs, department charges, coding reports | [docs/BILLING-LOGIC.md](docs/BILLING-LOGIC.md) |
 | How it is built | [ARCHITECTURE.md](ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md) |
 | Sign-in, permissions, privacy, the shared Supabase project | [docs/SECURITY-PRIVACY.md](docs/SECURITY-PRIVACY.md) |
+| Current identity boundary and readiness for the Rexius employee app | [docs/EMPLOYEE-APP-INTEGRATION.md](docs/EMPLOYEE-APP-INTEGRATION.md) |
 | Tests and test scenarios | [docs/TESTING.md](docs/TESTING.md) |
 | Going live, rollback, backups | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | Who owns what, admin procedures | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
