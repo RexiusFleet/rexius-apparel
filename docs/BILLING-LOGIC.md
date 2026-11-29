@@ -109,6 +109,10 @@ For the owner, and accounting where marked. None of these is decided here.
 9. **The report lock is in the page only.** An admin's direct request could change or delete a check out on a saved report, or its cost.
 10. **Chargeback date ranges depend on the device's time zone.**
 11. **A department's code can be edited**, which regroups saved coding reports.
+12. **One large check out can hold up every check out behind it.** Check outs are taken oldest first and stop at the first that doesn't fit. If the oldest one waiting is bigger than the invoice, none are taken, the whole invoice goes to department 10, and the same happens on each invoice until one is big enough. Made-up example: $600, $10 and $10 waiting, and a $500 invoice. (Accounting, [ROADMAP](../ROADMAP.md) 19)
+13. **The chargeback report is loaded in one request.** If the Supabase project limits a request to 1,000 rows (its usual default; not checked on the live project), a date range with more check out lines than that would come back short with no warning.
+14. **Test and real check outs are kept apart by the page, not the database.** A check out is test or real by its item alone. A direct request could save a real item against the Test Department, which would then show on a real report.
+15. **The database accepts a negative invoice total**, and `receive_packing_slip()` accepts a document already used as an invoice. Both need an admin.
 
 ## Where the arithmetic lives
 

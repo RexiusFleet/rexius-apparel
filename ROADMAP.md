@@ -6,7 +6,7 @@ Last reviewed 2026-11-28.
 
 ## Being worked on now
 
-- The shared documentation set (this file and its neighbours). See [HANDOFF.md](HANDOFF.md).
+Nothing. See [HANDOFF.md](HANDOFF.md).
 
 ## Approved and waiting
 
@@ -36,6 +36,9 @@ Last reviewed 2026-11-28.
 | 16 | How long must check out and charge records be kept? | Accounting | [SECURITY-PRIVACY](docs/SECURITY-PRIVACY.md) |
 | 17 | A possibly real vendor example was replaced in the files on 2026-11-28 but is still in the git history. Does that matter enough to rewrite history? | Owner, IT | Same |
 | 18 | Should the repository stay public? | Owner, IT | [DEPLOYMENT](docs/DEPLOYMENT.md) |
+| 19 | When the oldest waiting check out is bigger than an invoice, nothing behind it is taken either and the whole invoice goes to department 10. Should smaller, newer check outs be allowed past it? | Accounting | [BILLING-LOGIC](docs/BILLING-LOGIC.md) 12 |
+| 20 | An apparel admin can reset the password of a login the other app also uses, and can attach any existing login in the project by email. Is that acceptable while the project is shared? | IT, owner | [SECURITY-PRIVACY](docs/SECURITY-PRIVACY.md) |
+| 21 | The manual names a personal GitHub account and gives an example Gmail address for the alert account. Are either real details that should come out of a public file? | Owner | README, *Repository* and *Low-stock emails* |
 
 ## Proposed, not approved
 
@@ -43,6 +46,12 @@ Last reviewed 2026-11-28.
 
 - A return or exchange action (after decision 6).
 - A guard against a check out being saved twice when the reply is lost.
+- Build the check out confirmation from what was sent, and lock the cart while it saves ([INVENTORY](docs/INVENTORY.md) 7).
+- Stop a second tap saving Adjust count, an Overflow move or a packing slip twice (INVENTORY 8).
+- Have Adjust count work from the count at the moment of saving (INVENTORY 9).
+- Say so when a remembered vendor match fails to save; today the screen shows success.
+- Keep a record of what a check out said before it was edited (INVENTORY 4).
+- Show the colour on coding reports.
 - A change-your-own-password screen.
 - A screen for receives and adjustments older than the newest 60.
 - Annual apparel programme: allowances per person and a balance check at check out (README, *Later*). The `items.program` column was added for it.
@@ -53,6 +62,9 @@ Last reviewed 2026-11-28.
 - A record of deleted and re-made reports (after decision 5).
 - Log cost changes made on Receive and in Admin → Items, as invoice changes already are.
 - One made-up set of figures with hand-worked answers, run as a saved test ([TESTING](docs/TESTING.md)).
+- Load the chargeback report in pages, so a long date range can't come back short ([BILLING-LOGIC](docs/BILLING-LOGIC.md) 13).
+- Round an exact half cent up when repeated invoice lines are combined (10.01 and 10.02 now give 10.01).
+- Make exported CSV cells that start with `=`, `+`, `-` or `@` safe to open in Excel.
 
 ### For safety and reliability
 
@@ -60,12 +72,17 @@ Last reviewed 2026-11-28.
 - A stand-alone demo copy of the page on made-up data, so agents and reviewers never need the live project.
 - Rehearse a restore from backup into a new project.
 - Limit how often `low-stock-alert` can be called.
+- Keep test and real check outs apart in the database, not only in the page (BILLING-LOGIC 14).
+- Refuse a negative invoice total, and a packing slip receive on a document already used as an invoice (BILLING-LOGIC 15).
+- Stop `low-stock-alert` and `invoice-extract` returning internal error text to callers who aren't admins.
+- Don't send a cost from the manual Receive form unless it was changed (INVENTORY 10).
 
 ### For developers
 
 - Saved tests for the page's own arithmetic (chargeback report, invoice line combining).
 - Remove the need to keep two copies of the matching keys.
 - Tidy `sql_history/`.
+- Saved tests for: a check out refused without a department, a packing slip with one bad line saving nothing, a count going below zero, and the hold-up in decision 19.
 
 ## Blocked
 

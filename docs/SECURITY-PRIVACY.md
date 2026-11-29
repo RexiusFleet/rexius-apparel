@@ -78,7 +78,7 @@ The project is shared with another Rexius app.
 
 | Shared | Kept apart by |
 |---|---|
-| Logins (`auth.users`) | Each app has its own list of allowed users; a login for one gets nothing in the other |
+| Logins (`auth.users`) | Each app has its own list of allowed users; a login for one gets nothing in the other. **One exception:** when a person uses both apps with one login, an apparel admin's *Reset password* changes that login's password for the other app too, and Add user can attach any existing login in the project by its email ([ROADMAP](../ROADMAP.md) 20) |
 | Database | This app's own schema, `apparel`, with its own policies and grants |
 | File storage | This app's own private bucket, `apparel-invoices`, with policies named for it |
 | Service-role key, dashboard access, project settings | **Not kept apart.** Whoever administers the project administers both apps |
