@@ -20,6 +20,8 @@ A snapshot, rewritten whenever the state changes. It is not a history; that is [
 
 Nothing else. The other local `claude/…` branches and worktrees are all behind `main` with no commits of their own; they are leftovers from finished work and can be removed by the owner.
 
+**Local workspace note:** The primary checkout has three untracked files: `.DS_Store`, `files.zip`, and `move_to_apparel_schema.patch`. The archive and patch are dated 2026-10-27 and contain historical copies of the schema move that is already in git. They are not part of `main` or an active branch. Leave them unchanged until the owner chooses whether to archive them outside the checkout or remove them.
+
 ## Needs the owner next
 
 1. Have an admin of the GitHub repository switch on the protection for `main` chosen on 2026-11-28 ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The login used for development can push but isn't an admin. Until then a failed test doesn't stop a push.
