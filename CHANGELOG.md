@@ -5,6 +5,8 @@ What changed, newest first, for anything a user or accountant could notice. The 
 Entries before 2026-11-28 were rebuilt from `git log` and are a summary, not a full list. Changes to **stock, cost, charges, reports or permissions** are marked ⚑ so they are easy to find.
 
 ## 2026-11-29
+### Documentation
+- Six shared skills for every AI tool (`project-start`, `project-sync`, `project-plan`, `project-review`, `project-audit`, `project-handoff`), kept once in `.agents/skills/` with pointers for Claude Code in `.claude/skills/`. No change to the app.
 ### Fixed
 - ⚑ The check out confirmation shows exactly what was recorded. Before, a scan or a tap on "+" that landed while a check out was saving could be shown as checked out and cleared from the cart without being recorded. The cart is now locked until the save finishes.
 - ⚑ Adjust count works from the count at the moment of saving, not the one the screen loaded, so a check out made on another device in between no longer throws it off. It says so when the count had changed.

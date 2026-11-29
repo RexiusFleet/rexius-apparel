@@ -95,6 +95,21 @@ None of these touch the live project.
 
 GitHub runs the three commands by itself on every push and pull request (`.github/workflows/tests.yml`, shown as **Tests** on the commit). Run them yourself first anyway. There is no local Deno and no automated browser test. See [docs/TESTING.md](docs/TESTING.md).
 
+## Shared skills
+
+Six procedures any AI tool can run are kept once, in `.agents/skills/<name>/SKILL.md`. Each runs only when a person asks for it by name, and none of them commits, pushes, merges or deploys.
+
+| Skill | What it does | Changes |
+|---|---|---|
+| `project-start` | Orient at the start or resumption of work, report, wait for an assignment | Nothing |
+| `project-sync` | Catch a running session up after someone else changed the repository | Nothing |
+| `project-plan` | Plan a supplied assignment without doing it | Nothing |
+| `project-review` | Review a named set of changes | Nothing |
+| `project-audit` | Compare the documents with the implementation across the project | Nothing |
+| `project-handoff` | Rewrite HANDOFF.md and documents the work made untrue | Documents only |
+
+In Claude Code type `/project-start`; in Codex `$project-start`; in any other tool, say "Read `.agents/skills/project-start/SKILL.md` and follow it". `.claude/skills/` holds thin pointers for Claude Code. **Edit a procedure only in `.agents/skills/`, never in a pointer.** The same six are kept in the other Rexius app's repository; a change to one should be made in both.
+
 ## Git
 
 - Look at `git status` and the branch before starting. Leave unrelated and uncommitted work alone.

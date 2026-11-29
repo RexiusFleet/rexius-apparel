@@ -12,6 +12,7 @@ A snapshot, rewritten whenever the state changes. It is not a history; that is [
 
 ## Just done
 
+- **Six shared skills** copied in from the other Rexius app's repository on 2026-11-29: procedures in `.agents/skills/`, Claude Code pointers in `.claude/skills/` (AGENTS.md, *Shared skills*). Not yet tried from a new session in any tool.
 - **Whole-project review** on 2026-11-28: tests, database, page, Edge Functions and documents. The ten rules in AGENTS.md hold. What it found is recorded in [docs/BILLING-LOGIC.md](docs/BILLING-LOGIC.md) (12 to 15), and as decisions 19 to 21 and proposals in [ROADMAP.md](ROADMAP.md). Wrong statements in the manual about which SQL files are safe to run again were corrected. 
 - **Four page fixes from that review** ([CHANGELOG.md](CHANGELOG.md)): the check out confirmation shows only what was recorded; Adjust count uses the count at the moment of saving; a second tap can't save an adjustment, overflow move, packing slip or invoice twice; Receive only sends a cost that was typed. Page only: no SQL to run and no function to deploy. Tried in the page with a stand-in for the database, not against the live project.
 - **Tests run on GitHub** on every push and pull request since 2026-11-28 (`.github/workflows/tests.yml`, the **Tests** job).

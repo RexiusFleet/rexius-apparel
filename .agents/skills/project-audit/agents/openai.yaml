@@ -1,0 +1,3 @@
+# Codex only: run this skill when the user names it ($project-audit), never on Codex's own judgement.
+policy:
+  allow_implicit_invocation: false
