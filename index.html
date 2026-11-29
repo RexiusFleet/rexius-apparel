@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261127065655">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261129081830">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -961,6 +961,7 @@ function defaultDeptId() {
   return S.testMode && usable.length ? usable[0].id : "";
 }
 function addToCart(it) {
+  if (S.savingCheckout) return toast("Still saving the last check out. Add it again in a moment.", true);   // it would be cleared with the cart, unrecorded
   const dept = defaultDeptId();
   const line = S.cart.find((l) => l.item.id === it.id && l.dept === dept);   // a line moved to another department is left alone
   if (line) line.qty += 1; else S.cart.push({ item: it, qty: 1, dept });
@@ -987,7 +988,7 @@ function renderCart() {
   const value = S.cart.reduce((a, l) => a + l.qty * Number(l.item.unit_cost || 0), 0);
   $("cartCount").textContent = `${count} item${count === 1 ? "" : "s"}`;
   $("cartValue").textContent = money(value);
-  $("confirmCheckoutBtn").disabled = !(S.cart.length && S.cart.every((l) => l.dept));
+  $("confirmCheckoutBtn").disabled = S.savingCheckout || !(S.cart.length && S.cart.every((l) => l.dept));
   renderDeptHint(); renderCheckoutSummary();
 }
 // The check out, item by item under the department each is charged to. Used at the bottom of
@@ -1049,7 +1050,7 @@ $("coFor").addEventListener("change", () => {
   S.cart = joined; renderCoFor(); renderCart();
 });
 $("cartLines").addEventListener("click", (e) => {
-  const b = e.target.closest("button"); if (!b) return;
+  const b = e.target.closest("button"); if (!b || S.savingCheckout) return;
   const i = Number(b.dataset.i);
   if (b.classList.contains("remove")) S.cart.splice(i, 1);
   else { S.cart[i].qty = Math.max(1, S.cart[i].qty + Number(b.dataset.d)); }
@@ -1057,6 +1058,7 @@ $("cartLines").addEventListener("click", (e) => {
 });
 $("cartLines").addEventListener("change", (e) => {
   const i = Number(e.target.dataset.i);
+  if (S.savingCheckout) return renderCart();   // put the line back as it was sent
   if (e.target.tagName === "SELECT") return setLineDept(i, e.target.value);
   if (e.target.tagName !== "INPUT") return;
   S.cart[i].qty = Math.max(1, parseInt(e.target.value) || 1); renderCart();
@@ -1076,18 +1078,22 @@ function renderUserDeptSelect() {
 }
 
 $("confirmCheckoutBtn").addEventListener("click", async () => {
-  if (!S.cart.length) return;
+  if (!S.cart.length || S.savingCheckout) return;
   if (S.cart.some((l) => !l.dept)) return toast("Choose a department for every item.", true);
   const btn = $("confirmCheckoutBtn"); btn.disabled = true;
+  // What is sent is fixed here, and the confirmation is drawn from it, so it can only show what was recorded. The cart is locked until the reply.
+  S.savingCheckout = true;
+  const done = S.cart.map((l) => ({ ...l })), other = checkoutFor(), notes = $("coNotes").value.trim(), forId = checkoutUserId();
   // No unit_cost: the database fills in the item's cost as it stands now (apparel.tx_cost_handling), not the one this page loaded earlier.
-  const rows = S.cart.map((l) => ({
+  const rows = done.map((l) => ({
     type: "checkout", item_id: l.item.id, qty_change: -l.qty,
-    department_id: l.dept, performed_by: checkoutUserId(),
-    notes: $("coNotes").value.trim() || null
+    department_id: l.dept, performed_by: forId,
+    notes: notes || null
   }));
-  const { error } = await sb.from("transactions").insert(rows);
-  if (error) { btn.disabled = false; return fail(error, "Checkout failed"); }
-  const done = S.cart.map((l) => ({ ...l })), other = checkoutFor(), notes = $("coNotes").value.trim();
+  let error;
+  try { ({ error } = await sb.from("transactions").insert(rows)); } catch (e) { error = e; }
+  S.savingCheckout = false;
+  if (error) { renderCart(); return fail(error, "Checkout failed"); }
   const n = done.reduce((a, l) => a + l.qty, 0), total = done.reduce((a, l) => a + l.qty * Number(l.item.unit_cost || 0), 0);
   S.cart = []; S.coFor = null; $("coNotes").value = ""; renderCoFor();
   await refreshInventory(); renderCart(); window.scrollTo(0, 0);
@@ -1109,11 +1115,13 @@ function chooseRcv(it) {
   S.rcvItem = it; $("rcvSearch").value = itemLabel(it); $("rcvList").style.display = "none";
   $("rcvChosen").textContent = `Selected: ${itemLabel(it)} · ${onHandOf(it.id)} on hand · current cost ${money(it.unit_cost)}`;
   $("rcvCost").value = Number(it.unit_cost) ? Number(it.unit_cost).toFixed(2) : "";
+  S.rcvCostShown = $("rcvCost").value;   // to tell a cost that was typed from the one filled in here
   $("confirmReceiveBtn").disabled = false;
 }
 $("confirmReceiveBtn").addEventListener("click", async () => {
   const qty = parseInt($("rcvQty").value); if (!qty || qty < 1) return toast("Enter a quantity of 1 or more.", true);
-  const costRaw = $("rcvCost").value.trim(); const cost = costRaw === "" ? null : Number(costRaw);
+  // A cost left as it was filled in isn't sent, so it can't put back an old cost over one an invoice set meanwhile. No cost sent leaves the item's cost alone.
+  const costRaw = $("rcvCost").value.trim(); const cost = costRaw === "" || costRaw === S.rcvCostShown ? null : Number(costRaw);
   if (cost !== null && (isNaN(cost) || cost < 0)) return toast("Unit cost must be a number.", true);
   const btn = $("confirmReceiveBtn"); btn.disabled = true;
   let invoice_id = $("rcvInvoice").value || null;
@@ -1467,6 +1475,7 @@ function renderAiReview() {
   const a = S.ai; if (!a) return;
   $("aiReview").style.display = "";
   $("aiReview").innerHTML = a.type === "invoice" ? invoiceReviewHtml(a) : slipReviewHtml(a);
+  if (a.saving) $("aiConfirm").disabled = true;   // redrawn while a save is under way
   $("aiConfirm").addEventListener("click", a.type === "invoice" ? confirmInvoiceCosts : confirmSlipReceive);
   $("aiCancel").addEventListener("click", () => { if (confirm("Discard this review? The file stays saved under Admin, Documents.")) clearAi(); });
   if ($("aiSwitch")) $("aiSwitch").addEventListener("click", (e) => { syncAiHeader(); S.ai.type = e.target.dataset.to; renderAiReview(); });
@@ -1591,6 +1600,7 @@ async function saveMatches(lines, vendor) {
 }
 const whenDone = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
 async function confirmSlipReceive() {
+  if (S.ai.saving) return;
   syncAiHeader();
   const a = S.ai, lines = a.lines.filter((l) => !l.skip);
   const vendor = a.header.vendor.trim(); if (!vendor || vendor === "Unknown vendor") return toast("Enter the vendor's name.", true);
@@ -1604,17 +1614,18 @@ async function confirmSlipReceive() {
   if (dup && !confirm(`Order ${order} from ${dup.vendor} was already received on ${whenDone(dup.processed_at)}. Receive it again? The stock would be counted twice.`)) return;
   const cur = S.invoices.find((v) => v.id === a.doc.id);
   if (cur?.processed_at && !confirm(`This packing slip was already received on ${whenDone(cur.processed_at)}. Receive it again? The stock would be counted twice.`)) return;
-  const btn = $("aiConfirm"); btn.disabled = true;
+  a.saving = true; $("aiConfirm").disabled = true;
   const p_lines = lines.map((l) => ({ item_id: l.item_id, qty: parseInt(l.qty),
     notes: `Packing slip: ${withSize(l)}${l.qty_ordered != null && Number(l.qty_ordered) !== parseInt(l.qty) ? ` (ordered ${l.qty_ordered})` : ""}` }));
   const { error } = await sb.rpc("receive_packing_slip", { p_document_id: a.doc.id, p_header: { vendor, order_no: order, date: a.header.date || "" }, p_lines });
-  if (error) { btn.disabled = false; return fail(error, "Couldn't receive the packing slip"); }
+  if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; return fail(error, "Couldn't receive the packing slip"); }
   await saveMatches(lines, vendor);
   const n = p_lines.reduce((t, l) => t + l.qty, 0);
   toast(`Received ${plural(n, "piece")} on ${plural(p_lines.length, "line")} from ${vendor}`);
   clearAi(); await loadRefs(); window.scrollTo(0, 0);
 }
 async function confirmInvoiceCosts() {
+  if (S.ai.saving) return;
   syncAiHeader();
   const a = S.ai, lines = a.lines.filter((l) => !l.skip);
   const vendor = a.header.vendor.trim(); if (!vendor || vendor === "Unknown vendor") return toast("Enter the vendor's name.", true);
@@ -1632,10 +1643,10 @@ async function confirmInvoiceCosts() {
   if (!combined.length && !setup) return toast("There's nothing to save: no lines and no set-up fees.", true);
   const cur = S.invoices.find((v) => v.id === a.doc.id);
   if (cur?.processed_at && !confirm(`This invoice was already applied on ${whenDone(cur.processed_at)}. Apply it again? Its costs are set again and its set-up fees replaced.`)) return;
-  const btn = $("aiConfirm"); btn.disabled = true;
+  a.saving = true; $("aiConfirm").disabled = true;
   const p_lines = combined.map(({ lines: _n, ...r }) => r);
   const { data, error } = await sb.rpc("apply_invoice_costs", { p_document_id: a.doc.id, p_header: { vendor, invoice_no: a.header.invoice_no.trim(), date: a.header.date || "", total: totalRaw, setup_fees: setupRaw }, p_lines });
-  if (error) { btn.disabled = false; return fail(error, "Couldn't update the costs"); }
+  if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; return fail(error, "Couldn't update the costs"); }
   await saveMatches(lines, vendor);
   toast(`Updated ${plural(data ?? combined.length, "item cost")}${setup ? `. Set-up fees of ${money(setup)} go to department ${SETUP_FEE_DEPT_CODE}` : ""}`);
   const docId = a.doc.id;
@@ -2039,12 +2050,20 @@ function openAdjust(id) {
   $("adjNew").focus(); $("adjNew").select();   // type the count straight away
   $("adjSave").addEventListener("click", async () => {
     const target = parseInt($("adjNew").value); if (isNaN(target) || target < 0) return toast("Enter the actual count.", true);
-    const delta = target - rack; if (!delta) return closeModal();
+    const btn = $("adjSave"); if (btn.disabled) return; btn.disabled = true;   // a second tap can't save it twice
     const notes = $("adjNotes").value.trim();   // optional: a plain recount needs no explanation
     S.lastAdjustReason = notes;   // offered again on the next Adjust, for a run of counts
-    const { error } = await sb.from("transactions").insert({ type: "adjust", item_id: id, qty_change: delta, performed_by: S.session.user.id, notes: notes || null });
-    if (error) return fail(error, "Couldn't save adjustment");
-    closeModal(); toast(`Set ${itemLabel(i)} to ${target}${boxed ? " on the rack" : ""}`); await refreshInventory(); loadActivity();
+    // The change is worked out from the count as it stands now, not the one this screen loaded: a check out may have come in from another device since.
+    const cur = await sb.from("inventory").select("*").eq("id", id).single();
+    if (cur.error) { btn.disabled = false; return fail(cur.error, "Couldn't check the current count"); }
+    const rackNow = cur.data.on_hand - overflowOf(cur.data), delta = target - rackNow;
+    if (delta) {
+      const { error } = await sb.from("transactions").insert({ type: "adjust", item_id: id, qty_change: delta, performed_by: S.session.user.id, notes: notes || null });
+      if (error) { btn.disabled = false; return fail(error, "Couldn't save adjustment"); }
+    }
+    closeModal();
+    if (delta || rackNow !== rack) toast(`Set ${itemLabel(i)} to ${target}${boxed ? " on the rack" : ""}${rackNow !== rack ? `. It had changed from ${rack} to ${rackNow} since this screen loaded` : ""}`);
+    await refreshInventory(); loadActivity();
   });
 }
 
@@ -2070,8 +2089,9 @@ function openOverflow(id) {
     if (!n && !i.overflow) return toast("Enter how many to move to overflow.", true);
     if (out && n > i.overflow) return toast(`Only ${i.overflow} in overflow to bring back.`, true);
     if (!out && n > i.on_rack) return toast(`Only ${i.on_rack} on the rack to move.`, true);
+    const btn = $("ovSave"); if (btn.disabled) return; btn.disabled = true;   // a second tap can't move it twice
     const { error } = await sb.rpc("move_overflow", { p_item_id: id, p_qty: out ? -n : n, p_location: loc });
-    if (error) return fail(error, "Couldn't save the move");
+    if (error) { btn.disabled = false; return fail(error, "Couldn't save the move"); }
     closeModal(); toast(!n ? "Box location saved" : out ? `Moved ${n} of ${itemLabel(i)} back to the rack` : `Moved ${n} of ${itemLabel(i)} to overflow`);
     await refreshInventory();
   });

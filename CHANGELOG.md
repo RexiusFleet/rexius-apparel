@@ -4,11 +4,18 @@ What changed, newest first, for anything a user or accountant could notice. The 
 
 Entries before 2026-11-28 were rebuilt from `git log` and are a summary, not a full list. Changes to **stock, cost, charges, reports or permissions** are marked ⚑ so they are easy to find.
 
+## 2026-11-29
+### Fixed
+- ⚑ The check out confirmation shows exactly what was recorded. Before, a scan or a tap on "+" that landed while a check out was saving could be shown as checked out and cleared from the cart without being recorded. The cart is now locked until the save finishes.
+- ⚑ Adjust count works from the count at the moment of saving, not the one the screen loaded, so a check out made on another device in between no longer throws it off. It says so when the count had changed.
+- ⚑ A second tap can't save Adjust count, an Overflow move, a packing slip or an invoice's costs twice.
+- ⚑ *Receive one item* only changes an item's cost when a cost is typed. Leaving the filled-in cost alone no longer puts an old cost back over one an invoice set meanwhile.
+
 ## 2026-11-28
-### Added
-- GitHub runs the saved tests on every push and shows a tick or a cross on the commit. No change to the app.
 ### Fixed
 - A coding report test that failed about one run in four. The test was at fault, not the report: it now records its dated check outs without a login, so the dates are kept.
+### Added
+- GitHub runs the saved tests on every push and shows a tick or a cross on the commit. No change to the app.
 ### Changed
 - The vendor example in the manual and the spread test is made up.
 ### Documentation

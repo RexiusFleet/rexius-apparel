@@ -46,9 +46,6 @@ Nothing. See [HANDOFF.md](HANDOFF.md).
 
 - A return or exchange action (after decision 6).
 - A guard against a check out being saved twice when the reply is lost.
-- Build the check out confirmation from what was sent, and lock the cart while it saves ([INVENTORY](docs/INVENTORY.md) 7).
-- Stop a second tap saving Adjust count, an Overflow move or a packing slip twice (INVENTORY 8).
-- Have Adjust count work from the count at the moment of saving (INVENTORY 9).
 - Say so when a remembered vendor match fails to save; today the screen shows success.
 - Keep a record of what a check out said before it was edited (INVENTORY 4).
 - Show the colour on coding reports.
@@ -75,7 +72,6 @@ Nothing. See [HANDOFF.md](HANDOFF.md).
 - Keep test and real check outs apart in the database, not only in the page (BILLING-LOGIC 14).
 - Refuse a negative invoice total, and a packing slip receive on a document already used as an invoice (BILLING-LOGIC 15).
 - Stop `low-stock-alert` and `invoice-extract` returning internal error text to callers who aren't admins.
-- Don't send a cost from the manual Receive form unless it was changed (INVENTORY 10).
 
 ### For developers
 

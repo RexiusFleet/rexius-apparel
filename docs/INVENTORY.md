@@ -81,7 +81,3 @@ These are observations, not approved work. Each is on the [ROADMAP.md](../ROADMA
 4. Editing a check out leaves no record of what it said before.
 5. The "on a saved coding report" lock is in the page only.
 6. No test covers a count going below zero or a repeated check out.
-7. The check out confirmation is drawn from the cart after the save, not from what was sent. A scan or a tap on "+" that lands while the save is under way shows as checked out and is cleared from the cart, but was never recorded.
-8. Adjust count, the Overflow move and the packing slip Confirm can each be saved twice by a second tap while the first is still under way. A count of 10 corrected to 7 twice ends at 4.
-9. Adjust count works out its change from the count the page last loaded. A check out made on another device in between throws the result off by that amount.
-10. The manual Receive form always sends the cost the page loaded earlier, so it can put back an old cost after an invoice changed it on another device.
