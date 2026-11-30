@@ -1,0 +1,28 @@
+{
+  "disableClaudeAiConnectors": true,
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.production)",
+      "Read(./supabase/.env)",
+      "Read(./supabase/functions/.env)",
+      "Bash(supabase db push *)",
+      "Bash(npx supabase db push *)",
+      "Bash(supabase db pull *)",
+      "Bash(npx supabase db pull *)",
+      "Bash(supabase config push *)",
+      "Bash(npx supabase config push *)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)"
+    ],
+    "ask": [
+      "Bash(supabase functions deploy *)",
+      "Bash(npx supabase functions deploy *)",
+      "Bash(supabase secrets *)",
+      "Bash(npx supabase secrets *)",
+      "Bash(git push *)",
+      "Bash(gh pr merge *)"
+    ]
+  }
+}

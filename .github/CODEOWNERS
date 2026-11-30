@@ -1,0 +1,11 @@
+# Files that tell AI tools what to do, or decide what gets tested before a release. A change to
+# any of them changes how every later agent behaves, so a person reads it before it reaches main
+# (AGENTS.md, Git). This file only requests that review. It is enforced only if a repository admin
+# adds "require review from code owners" to the protection on main (docs/DEPLOYMENT.md).
+/AGENTS.md   @andy-rexius
+/CLAUDE.md   @andy-rexius
+/GEMINI.md   @andy-rexius
+/.agents/    @andy-rexius
+/.claude/    @andy-rexius
+/.github/    @andy-rexius
+/.githooks/  @andy-rexius

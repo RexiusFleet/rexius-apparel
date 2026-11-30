@@ -12,6 +12,7 @@ A snapshot, rewritten whenever the state changes. It is not a history; that is [
 
 ## Just done
 
+- **Guardrails for AI tools** on 2026-11-29, matching the other Rexius app: `.claude/settings.json`, `.github/CODEOWNERS`, and four additions to AGENTS.md (*Boundaries* and *Git*). The settings were not tried in a live session; they take effect in a new one. No equivalent settings exist yet for Codex, Gemini or Antigravity.
 - **Six shared skills** copied in from the other Rexius app's repository on 2026-11-29: procedures in `.agents/skills/`, Claude Code pointers in `.claude/skills/` (AGENTS.md, *Shared skills*). Not yet tried from a new session in any tool.
 - **Whole-project review** on 2026-11-28: tests, database, page, Edge Functions and documents. The ten rules in AGENTS.md hold. What it found is recorded in [docs/BILLING-LOGIC.md](docs/BILLING-LOGIC.md) (12 to 15), and as decisions 19 to 21 and proposals in [ROADMAP.md](ROADMAP.md). Wrong statements in the manual about which SQL files are safe to run again were corrected. 
 - **Four page fixes from that review** ([CHANGELOG.md](CHANGELOG.md)): the check out confirmation shows only what was recorded; Adjust count uses the count at the moment of saving; a second tap can't save an adjustment, overflow move, packing slip or invoice twice; Receive only sends a cost that was typed. Page only: no SQL to run and no function to deploy. Tried in the page with a stand-in for the database, not against the live project.
@@ -32,7 +33,8 @@ Nothing else. The other local `claude/…` branches and worktrees are all behind
 3. Take the accounting questions in [ROADMAP.md](ROADMAP.md) (1 to 5, and 19) to accounting.
 4. Decide whether the old vendor example left in the git history matters (ROADMAP 17).
 5. After the page fixes are live, try one check out, one Adjust count and one Receive in Test mode.
-6. Answer ROADMAP 20 and 21: resetting a login the other app shares, and two possibly real details in the manual.
+6. Confirm `andy-rexius` is the right GitHub login in `.github/CODEOWNERS`, and decide whether the protection for `main` should also require code-owner review.
+7. Answer ROADMAP 20 and 21: resetting a login the other app shares, and two possibly real details in the manual.
 
 ## Things the next person should know
 
