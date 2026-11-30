@@ -33,7 +33,7 @@ Nothing else. The other local `claude/…` branches and worktrees are all behind
 3. Take the accounting questions in [ROADMAP.md](ROADMAP.md) (1 to 5, and 19) to accounting.
 4. Decide whether the old vendor example left in the git history matters (ROADMAP 17).
 5. After the page fixes are live, try one check out, one Adjust count and one Receive in Test mode.
-6. Confirm `andy-rexius` is the right GitHub login in `.github/CODEOWNERS`, and decide whether the protection for `main` should also require code-owner review.
+6. Confirm `andy-rexius` is the right GitHub login in `.github/CODEOWNERS`, and decide whether the protection for `main` should also require code-owner review (ROADMAP 23). ROADMAP 22, on connectors, goes to IT with decision 15.
 7. Answer ROADMAP 20 and 21: resetting a login the other app shares, and two possibly real details in the manual.
 
 ## Things the next person should know
