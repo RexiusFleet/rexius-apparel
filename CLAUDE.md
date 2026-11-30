@@ -2,7 +2,7 @@
 
 Internal app for issuing high-vis apparel to employees, tracking inventory and producing department chargeback reports. The front end is a single page (`index.html`) on GitHub Pages. Data and server code live in Supabase. **README.md is the full manual**: read the section for a feature before changing it, and keep it up to date in the same commit.
 
-This repository is public. Never commit secrets, passwords or personal email addresses.
+This repository is public, and GitHub Pages serves every file in it. Never commit secrets, passwords or personal email addresses, and keep real vendor names, invoice numbers and amounts out of the manual, the tests and the examples: use made-up ones (the vendor example was replaced with a made-up one on 2026-11-28).
 
 ## Where things live
 
@@ -13,6 +13,7 @@ This repository is public. Never commit secrets, passwords or personal email add
   - Supabase backs the database up daily (README, Backups). A restore rolls back the other app too, and the document files in Storage are not backed up.
   - Don't send requests to the project from tests; it's live data.
 - **`index.html`:** the whole front end, with no build step. Its three CDN `<script>` tags carry `integrity` fingerprints: change a version and its fingerprint together, and only use files the package itself ships (README, Outside libraries). Colours are CSS variables, with light values first and dark overrides after.
+  - **Saves are guarded against a second tap and a stale screen** (since 2026-11-29). The check out cart is locked while a check out is saving, and the confirmation is drawn from what was sent, so it shows only what was recorded. Adjust count and Overflow moves disable their button while saving, and Adjust works out its change from the count read at the moment of saving. Packing slip and invoice saves can't run twice. *Receive one item* sends a cost only when one was typed. Keep the same guards on any new save.
 - **`supabase/migrations/`:** SQL files, run by hand in the SQL Editor in date order. Write them to be safe to re-run.
 - **`supabase/functions/`:** Edge Functions. Gateway settings are in `supabase/config.toml`, and all deploy with `--no-verify-jwt`.
   - `admin-users`: admin-only user management, including each user's department.
@@ -49,6 +50,7 @@ This repository is public. Never commit secrets, passwords or personal email add
 ## Testing
 
 - **No local Deno:** test pure logic with Node, for example `node supabase/functions/invoice-extract/spread.test.ts` and `node supabase/functions/low-stock-alert/message.test.ts`.
+- **GitHub runs all three test commands** on every push and pull request (the **Tests** job, `.github/workflows/tests.yml`, since 2026-11-28) and shows a tick or a cross on the commit. It only reports: it doesn't stop a push going live. Run them yourself first.
 - **SQL:** `node testing/sql/run.test.mjs` (run `npm install` in `testing/sql` once). It builds the whole database in an in-memory Postgres (PGlite) from `sql_history/apparel_schema_public.sql` and every migration in date order, with stand-ins for Supabase's `auth`, `storage` and `net.http_post`, then checks permissions, costs, alerts, overflow and coding reports. Add a test there with any SQL change.
 - **Don't trust "safe to re-run" on an old migration.** Later files replace earlier functions and views. Check with `rerun()` in `testing/sql/harness.mjs` before saying a file can be run again.
 - **Sample documents:** `testing/test-packing-slip.pdf` and `testing/test-invoice.pdf`, rebuilt by `python3 testing/make_test_documents.py`.
