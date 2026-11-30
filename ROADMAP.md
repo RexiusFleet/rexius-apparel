@@ -39,6 +39,8 @@ Nothing. See [HANDOFF.md](HANDOFF.md).
 | 19 | When the oldest waiting check out is bigger than an invoice, nothing behind it is taken either and the whole invoice goes to department 10. Should smaller, newer check outs be allowed past it? | Accounting | [BILLING-LOGIC](docs/BILLING-LOGIC.md) 12 |
 | 20 | An apparel admin can reset the password of a login the other app also uses, and can attach any existing login in the project by email. Is that acceptable while the project is shared? | IT, owner | [SECURITY-PRIVACY](docs/SECURITY-PRIVACY.md) |
 | 21 | The manual names a personal GitHub account and gives an example Gmail address for the alert account. Are either real details that should come out of a public file? | Owner | README, *Repository* and *Low-stock emails* |
+| 22 | Which connectors may an AI tool's account have attached while it works on Rexius code (Google Drive, email, forms or a database, for example)? Claude Code's are switched off in this repository; other tools' are not. | IT, management | [AGENTS](AGENTS.md), *Boundaries*; goes with decision 15 |
+| 23 | Should the protection on `main` also require the owner's review when the instruction files change (code-owner review)? `.github/CODEOWNERS` only requests it today. | Owner, repository admin | [DEPLOYMENT](docs/DEPLOYMENT.md) |
 
 ## Proposed, not approved
 
