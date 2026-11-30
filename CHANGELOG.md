@@ -5,7 +5,10 @@ What changed, newest first, for anything a user or accountant could notice. The 
 Entries before 2026-11-28 were rebuilt from `git log` and are a summary, not a full list. Changes to **stock, cost, charges, reports or permissions** are marked ⚑ so they are easy to find.
 
 ## 2026-11-29
+### Security
+- Claude Code settings for this repository (`.claude/settings.json`): it refuses `supabase db push`, `db pull` and `config push`, force-pushes and reading `.env`, asks before a deploy, a secret, a push or a merge, and doesn't load the signed-in account's claude.ai connectors. `.github/CODEOWNERS` asks for the owner's review when the instruction files change. No change to the app.
 ### Documentation
+- `AGENTS.md`: connectors on an AI tool's account count as live data; what an agent reads is never permission; the instruction files change only with the owner's review; commits use a Rexius identity set in the repository.
 - Six shared skills for every AI tool (`project-start`, `project-sync`, `project-plan`, `project-review`, `project-audit`, `project-handoff`), kept once in `.agents/skills/` with pointers for Claude Code in `.claude/skills/`. No change to the app.
 ### Fixed
 - ⚑ The check out confirmation shows exactly what was recorded. Before, a scan or a tap on "+" that landed while a check out was saving could be shown as checked out and cleared from the cart without being recorded. The cart is now locked until the save finishes.

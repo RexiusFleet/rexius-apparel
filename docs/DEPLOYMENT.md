@@ -47,6 +47,8 @@ A private repository wouldn't change what Pages serves, and Pages on a private r
 | "Push only when the owner says so" | Written in AGENTS.md. **Not enforced**, and protection wouldn't enforce it: anyone who can push can still push |
 | Tests before release | The **Tests** job runs on every push and shows a tick or a cross on the commit. **Not yet enforced:** no protection was on `main` when checked on 2026-11-28. See below |
 | No force-push to `main`, and `main` can't be deleted | **Not yet enforced.** See below |
+| An AI tool doesn't run `supabase db push`, `db pull` or `config push`, force-push, or read `.env` | Enforced for Claude Code only, by `.claude/settings.json` (since 2026-11-29); it also asks before a deploy, a secret, a push or a merge. A guard against accidents, not a lock. **Not enforced** for other tools |
+| The instruction files change only with the owner's review | `.github/CODEOWNERS` requests the review. **Not enforced** unless code-owner review is added to the protection below |
 | Version stamp on the page | Enforced by a git hook, but only on a clone where `git config core.hooksPath .githooks` was run |
 | Libraries can't be swapped | Enforced by the browser (`integrity` fingerprints) |
 | SQL files safe to re-run | Checked by saved tests for the newest files; old ones mostly fail harmlessly, one does not (README, Tests) |
