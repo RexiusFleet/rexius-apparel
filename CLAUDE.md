@@ -1,11 +1,62 @@
-@AGENTS.md
+# Rexius Apparel Tracker
 
-## Claude Code only
+Internal app for issuing high-vis apparel to employees, tracking inventory and producing department chargeback reports. The front end is a single page (`index.html`) on GitHub Pages. Data and server code live in Supabase. **README.md is the full manual**: read the section for a feature before changing it, and keep it up to date in the same commit.
 
-Everything shared is in AGENTS.md, imported above. Don't add shared instructions here.
+This repository is public. Never commit secrets, passwords or personal email addresses.
 
-- **Previewing the page:** open `index.html` by its file address. Don't use the `static` entry in `.claude/launch.json` with the preview tool; it has hung before. Before trying any handler that would write, block `fetch` so nothing reaches the live Supabase project.
-- **Worktrees:** Claude Code sessions work in `.claude/worktrees/<name>` on a `claude/<topic>` branch. The git hook setting is shared with the main checkout, so the version stamp works there too.
-- **Skills:** each file in `.claude/skills/` is only a pointer to the shared procedure in `.agents/skills/` (AGENTS.md, Shared skills), and runs only when typed (`/project-start` and so on). Edit the procedure there, never here. A session sees them only if its branch includes them, and may need to be a new session.
-- **Settings:** `.claude/settings.json` is part of the repository. It refuses outright the three Supabase commands that would overwrite the shared project (`db push`, `db pull`, `config push`), a force-push, and reading a `.env` file; it makes Claude Code ask before deploying a function, setting a secret, pushing or merging; and it turns off the claude.ai connectors of whichever account is signed in. It backs up AGENTS.md and doesn't replace it: a command can be worded to slip past a pattern, and a connector the desktop app attaches itself may still appear. It takes effect in a new session.
-- **No local Deno:** test Edge Function logic with Node, as AGENTS.md describes.
+## Where things live
+
+- **Live app:** https://rexiusfleet.github.io/rexius-apparel/. Every push to `main` goes live within a minute or two.
+- **Supabase project:** `hibjqcgitqtgmkurghlw`, shared with another app.
+  - Everything for this app is in the `apparel` schema.
+  - Don't change project-wide settings.
+  - Supabase backs the database up daily (README, Backups). A restore rolls back the other app too, and the document files in Storage are not backed up.
+  - Don't send requests to the project from tests; it's live data.
+- **`index.html`:** the whole front end, with no build step. Its three CDN `<script>` tags carry `integrity` fingerprints: change a version and its fingerprint together, and only use files the package itself ships (README, Outside libraries). Colours are CSS variables, with light values first and dark overrides after.
+- **`supabase/migrations/`:** SQL files, run by hand in the SQL Editor in date order. Write them to be safe to re-run.
+- **`supabase/functions/`:** Edge Functions. Gateway settings are in `supabase/config.toml`, and all deploy with `--no-verify-jwt`.
+  - `admin-users`: admin-only user management, including each user's department.
+  - `invoice-extract`: reads a packing slip or invoice with Claude and returns lines for review. Secret: `ANTHROPIC_API_KEY_APPAREL`. Matching keys and fee spreading are in `spread.ts`, with copies in `index.html` that must stay identical.
+  - `low-stock-alert`: emails every active admin when a stock change drops an item to its reorder point, or drops its rack there while overflow has more (a refill alert). Database triggers call it through pg_net, and it sends from the app's own dedicated Gmail account. Secrets: `GMAIL_ADDRESS_APPAREL`, `GMAIL_APP_PASSWORD_APPAREL`. Don't connect any other mail account.
+
+## Data model (`apparel` schema)
+
+- **`items`:** one row per SKU, colour and size, with `color` (optional), `unit_cost`, `reorder_threshold`, `side`, `active` and `is_test`. Items with the same name are one product in the picker, grouped by colour then size.
+- **No reorder point and side inventory:** `reorder_threshold` can be null, meaning order as needed: never Low or Refill, never emailed, shown as *As needed*. `side` true lists the item under Inventory → Side inventory and last in the picker, and changes nothing else. Fleet Services items have both since 2026-11-24.
+- **`transactions`:** stock is the sum of `qty_change`. A checkout is negative, a receive positive, and an adjust is non-zero. A checkout needs a `department_id`. `performed_by` is who it's for: themselves for checkout users, anyone for admins. `entered_by` is who actually entered it, set by a trigger. A check out's `unit_cost` and `created_at` are set by the database too (`apparel.tx_cost_handling`, since 2026-11-27): the page sends neither, and what a signed-in request sends is ignored.
+- **`inventory` view:** gives `on_hand` and `low_stock`, which is `on_hand <= reorder_threshold` (null with no reorder point). The app shows that flag as **Low**.
+- **Overflow:** extra stock boxed off the rack. It is still part of `on_hand`. `overflow_moves` holds the moves (`qty` positive into overflow), written only by `apparel.move_overflow()`, admin-only. The `inventory` view adds `overflow`, `on_rack`, `refill` (rack at or below the reorder point with overflow left, shown as **Refill**) and `overflow_location`. Transactions, costs and reports never see it.
+- **`invoices`:** every vendor document, not just invoices. `doc_type` is `packing_slip`, `invoice` or `other`.
+  - A packing slip adds stock and never changes cost (`apparel.receive_packing_slip`).
+  - An invoice adds no stock. It sets item cost to garment price plus logo charges (`apparel.apply_invoice_costs`), logged in `cost_updates`.
+  - Set-up fees are never in item cost. They sit in `invoices.setup_fees` and are charged to the department with code `10` in the report.
+- **`coding_reports`:** one per invoice, for accounting. Check outs not yet on a report fill the invoice total, oldest first. The rest is Stock Up, or carries to the next invoice. `transactions.report_id` marks which report a check out is on. All of it runs in `apparel.coding_report()`.
+- **Other tables:** `departments`, `cost_updates`, `vendor_aliases`, `overflow_moves` and `low_stock_alerts` (the email queue and history).
+- **No employees:** check outs go by department since 2026-11-18, and the `employees` table and `transactions.employee_id` were deleted the same day.
+- **`app_users`:** each user's role is `checkout` or `admin`, and their own `department_id`, which check out fills in on every item.
+  - Row-level security lets only active app users in.
+  - Checkout users can read and record check outs as themselves.
+  - Admins can do everything else.
+
+## How changes go live
+
+- **Page:** commit and push to `main`, but only when the owner says so. Open apps update themselves within about 5 minutes: the `.githooks/pre-commit` hook stamps `<meta name="app-version">` on every commit that changes `index.html` (needs `git config core.hooksPath .githooks` once per clone), and the page reloads when the live stamp differs. Never set the stamp by hand.
+- **SQL:** the owner pastes the file into Supabase's SQL Editor and runs it.
+- **Edge Functions:** the owner runs `supabase functions deploy <name> --no-verify-jwt` from the repo folder.
+- **Secrets:** the owner runs `supabase secrets set NAME=value`. Secret values never go in files or chat.
+- **Feature needing all three:** run the SQL first, then deploy the function, then push the page.
+
+## Testing
+
+- **No local Deno:** test pure logic with Node, for example `node supabase/functions/invoice-extract/spread.test.ts` and `node supabase/functions/low-stock-alert/message.test.ts`.
+- **SQL:** `node testing/sql/run.test.mjs` (run `npm install` in `testing/sql` once). It builds the whole database in an in-memory Postgres (PGlite) from `sql_history/apparel_schema_public.sql` and every migration in date order, with stand-ins for Supabase's `auth`, `storage` and `net.http_post`, then checks permissions, costs, alerts, overflow and coding reports. Add a test there with any SQL change.
+- **Don't trust "safe to re-run" on an old migration.** Later files replace earlier functions and views. Check with `rerun()` in `testing/sql/harness.mjs` before saying a file can be run again.
+- **Sample documents:** `testing/test-packing-slip.pdf` and `testing/test-invoice.pdf`, rebuilt by `python3 testing/make_test_documents.py`.
+- **Test mode** (Admin → Test mode) keeps test items, departments and documents apart from real data. Use it to try a feature end to end. The Test Product (`TEST-S`, `TEST-M`, `TEST-L`) has a reorder point of 2.
+
+## Working with the owner
+
+The owner runs all the setup steps (SQL, deploys, secrets) themselves.
+- Give one step at a time, with the exact clicks or command.
+- Say what success looks like, and wait for confirmation before the next step.
+- Keep explanations and costs in plain language.

@@ -2,24 +2,6 @@
 
 Internal app for issuing branded high-vis apparel, tracking inventory, and generating department chargeback reports. Single HTML file on GitHub Pages, data in Supabase.
 
-**Status:** live and in daily use by Rexius staff an admin has added. This file is the manual: how each feature works, how it was set up and how to use it day to day.
-
-## Other documents
-
-| For | Read |
-|---|---|
-| Working instructions for any developer or AI tool | [AGENTS.md](AGENTS.md) |
-| What the app is for, and what it isn't | [SPEC.md](SPEC.md) |
-| Where development stands today | [HANDOFF.md](HANDOFF.md) |
-| Business rules, stock rules, costs and charges | [docs/BUSINESS-RULES.md](docs/BUSINESS-RULES.md), [docs/INVENTORY.md](docs/INVENTORY.md), [docs/BILLING-LOGIC.md](docs/BILLING-LOGIC.md) |
-| How it is built | [ARCHITECTURE.md](ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md) |
-| Sign-in, permissions and privacy | [docs/SECURITY-PRIVACY.md](docs/SECURITY-PRIVACY.md) |
-| Tests | [docs/TESTING.md](docs/TESTING.md) |
-| Releasing, rollback, who owns what | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/OPERATIONS.md](docs/OPERATIONS.md) |
-| Plans, changes and decisions | [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [notes/](notes/README.md) |
-
-**To work on the code** you need git, Node (for the tests) and, for releasing, the Supabase CLI and access to the project. There is nothing to install or build for the page itself. Opening `index.html` and signing in talks to the live database: see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for which commands touch what.
-
 ## Where it lives
 
 - **Repository:** https://github.com/RexiusFleet/rexius-apparel (the Rexius company GitHub account). It was moved here from the personal `andy-rexius` account on 2026-10-29; the old address redirects, but use the new one.
@@ -32,9 +14,7 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in both Ed
 
 - `index.html` — the whole app. The Supabase URL and anon key are set at the top of the `<script>` block.
 - `.githooks/pre-commit` — stamps a new `app-version` into `index.html` on every commit that changes it, so open copies of the app update themselves (see "Updates reach open apps on their own" below). Turn it on once per copy of the repo with `git config core.hooksPath .githooks`.
-- `AGENTS.md` — the working instructions every developer and AI tool reads first: the rules that must stay true, how changes go live and how to test. Keep it in step with this README. `CLAUDE.md` and `GEMINI.md` only point to it and add what is particular to those tools.
-- `.claude/settings.json` — what Claude Code refuses or asks about in this repository (CLAUDE.md, Settings). `.github/CODEOWNERS` — asks for the owner's review when the instruction files change. Neither is part of the app.
-- `SPEC.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `HANDOFF.md`, `CHANGELOG.md`, `docs/`, `notes/` — see "Other documents" above.
+- `CLAUDE.md` — a short orientation Claude Code reads at the start of every session: where things live, how changes go live and how to test. Keep it in step with this README.
 - `assets/` — Rexius logo files referenced by `index.html` (full-colour logo on the login screen, white wordmark in the top bar, leaf mark for the login backdrop). The home-screen and dock icon (`apple-touch-icon.png`) is the leaf on light green with a dark green **APPAREL** band, filled to the edge with no see-through areas so no black outline shows; `favicon.png` is the same without the word. The Recruiter app uses the reverse colours. Deploy this folder alongside `index.html`.
 - `supabase/migrations/20261027170000_move_to_apparel_schema.sql` — **current layout**: everything lives in its own `apparel` schema (`apparel.items`, `apparel.transactions`, …). Run once after an admin has exposed the `apparel` schema under Project Settings → Data API. Older scripts are kept in `sql_history/`. Only `apparel_schema_public.sql` is still used, as the first file for a new project and by the saved tests; the rest are for reference only.
 - `supabase/migrations/20261029100000_seed_highvis_items.sql` — the starting product list (short-sleeve tee, long-sleeve tee, sweatshirt and safety vest in S–4XL, plus a one-size ball cap: 29 items), built from the "High-Vis Product Info" sheet. Run once, the same way; safe to re-run after the sheet changes, and it renames the original HV-TS-* tee SKUs in place if they were loaded earlier. Don't re-run it after the Hi-Vis, vest and cap colours file below, which renamed these SKUs.

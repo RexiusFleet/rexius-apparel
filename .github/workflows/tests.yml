@@ -1,4 +1,4 @@
-# Runs the three saved test commands from AGENTS.md on every push and pull request.
+# Runs the three saved test commands from the manual (README.md, Tests) on every push and pull request.
 # None of them touch the live Supabase project: the SQL tests build the database in memory.
 # This job only reports. It doesn't publish the page; GitHub Pages does that by itself from main.
 name: Tests
