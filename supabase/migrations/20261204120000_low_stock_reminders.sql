@@ -190,7 +190,7 @@ grant execute on function apparel.claim_low_stock_alerts() to service_role;
 -- ------------------------------------------------------------
 do $$
 begin
-  if to_regproc('cron.schedule') is not null then
+  if to_regprocedure('cron.schedule(text, text, text)') is not null then
     execute $q$select cron.schedule('apparel-low-stock-reminders', '0 14,15 * * *', 'select apparel.queue_low_stock_reminders()')$q$;
   else
     raise warning 'pg_cron is not on, so no reminders will go out. Turn it on under Database -> Extensions and run this file again.';
@@ -203,6 +203,6 @@ commit;
 notify pgrst, 'reload schema';
 
 -- Shown under Results: whether the morning check is set up.
-select case when to_regproc('cron.schedule') is null
+select case when to_regprocedure('cron.schedule(text, text, text)') is null
             then 'pg_cron is off: turn it on under Database -> Extensions, then run this file again'
             else 'Morning reminder check is scheduled' end as reminders;

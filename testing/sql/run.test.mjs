@@ -513,6 +513,8 @@ test("the reminder file schedules the morning check when pg_cron is on", async (
   await s.q("create schema cron");
   await s.q("create table cron.jobs (name text primary key, schedule text, command text)");
   await s.q("create function cron.schedule(n text, sch text, cmd text) returns bigint language sql as $$ insert into cron.jobs values (n, sch, cmd) on conflict (name) do update set schedule = excluded.schedule, command = excluded.command returning 1::bigint $$");
+  // The real pg_cron has more than one cron.schedule (with and without a job name), which once made the file think it was off.
+  await s.q("create function cron.schedule(sch text, cmd text) returns bigint language sql as $$ select 0::bigint $$");
   assert.equal(await rerun(db, "20261204120000_low_stock_reminders"), null);
   assert.equal(await rerun(db, "20261204120000_low_stock_reminders"), null);
   assert.deepEqual(await s.q("select * from cron.jobs"), [{ name: "apparel-low-stock-reminders", schedule: "0 14,15 * * *", command: "select apparel.queue_low_stock_reminders()" }]);
