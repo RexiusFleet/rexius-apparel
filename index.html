@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202185743">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202191318">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1515,6 +1515,13 @@ async function loadCostDates(docId) {
 }
 // That newer invoice, when this one is dated before it. An invoice with no date always sets cost.
 const newerInvoice = (a, itemId) => { const d = itemId && a.header.date ? a.costDates?.get(itemId) : null; return d && d.date > a.header.date ? d : null; };
+// Items on this invoice (not skipped) whose cost stays because a newer invoice set it, one entry per item.
+function keptItems(a) {
+  const seen = new Set();
+  return a.lines.filter((l) => !l.skip && l.item_id && !seen.has(l.item_id) && seen.add(l.item_id)).map((l) => ({ l, newer: newerInvoice(a, l.item_id) }))
+    .filter((x) => x.newer).map(({ l, newer }) => { const it = S.items.find((i) => i.id === l.item_id); return { name: it ? itemLabel(it) : l.description, cost: it?.unit_cost, newer }; });
+}
+const keptSentence = (k) => k.map((x) => `${x.name} stays at ${money(x.cost)} (${x.newer.label}, ${fmtDate(x.newer.date)})`).join("; ");
 // Repeated items on one invoice get one cost: the quantity-weighted average.
 function combineInvoiceLines(lines, decoOn) {
   const groups = new Map();
@@ -1531,6 +1538,10 @@ function combineInvoiceLines(lines, decoOn) {
     return { item_id, qty: ls.reduce((t, l) => t + w(l), 0), invoice_price: avg((l) => l.base_cost), decoration: decoOn ? avg((l) => l.decoration_per_unit) : 0,
       new_cost: cost == null ? null : Math.round(cost * 100) / 100, description: ls.map(withSize).join("; ").slice(0, 200), lines: ls.length };
   });
+}
+function keptBox(a) {
+  const k = keptItems(a); if (!k.length) return "";
+  return `<div class="callout"><strong>${k.length === 1 ? "1 item keeps its current cost" : `${k.length} items keep their current cost`}.</strong> A newer invoice already set ${k.length === 1 ? "it" : "them"}, so this ${esc(fmtDate(a.header.date))} invoice won't change ${k.length === 1 ? "it" : "them"}: ${esc(keptSentence(k))}. If the date is wrong, correct it above.</div>`;
 }
 function invoiceReviewHtml(a) {
   const c = a.charges;
@@ -1562,7 +1573,7 @@ function invoiceReviewHtml(a) {
       <div class="field narrow"><label for="aiHDate">Invoice date</label><input id="aiHDate" type="date" value="${esc(a.header.date)}"></div>
       <div class="field narrow"><label for="aiHTotal">Invoice total</label><input id="aiHTotal" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(a.header.total)}"></div>
     </div>
-    ${aiTypeCallout(a)}${a.notes ? `<p class="hint">${esc(a.notes)}</p>` : ""}
+    ${aiTypeCallout(a)}${keptBox(a)}${a.notes ? `<p class="hint">${esc(a.notes)}</p>` : ""}
     ${deco}
     <div class="row">
       <div class="field narrow"><label for="aiHSetup">Set-up fees</label><input id="aiHSetup" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(a.header.setup_fees)}" placeholder="0.00"></div>
@@ -1666,6 +1677,8 @@ async function confirmInvoiceCosts() {
   if (totalRaw !== "" && (isNaN(Number(totalRaw)) || Number(totalRaw) < 0)) return toast("Invoice total must be a number.", true);
   const combined = combineInvoiceLines(lines, a.decoOn);
   if (!combined.length && !setup) return toast("There's nothing to save: no lines and no set-up fees.", true);
+  const kept = keptItems(a);
+  if (kept.length && !confirm(`${kept.length === 1 ? "1 item keeps its current cost" : `${kept.length} items keep their current cost`}, because a newer invoice already set ${kept.length === 1 ? "it" : "them"}:\n\n${kept.map((x) => `• ${x.name}: stays at ${money(x.cost)} (${x.newer.label}, ${fmtDate(x.newer.date)})`).join("\n")}\n\nSave this invoice anyway? Its other costs, set-up fees and total are saved as usual.`)) return;
   const cur = S.invoices.find((v) => v.id === a.doc.id);
   if (cur?.processed_at && !confirm(`This invoice was already applied on ${whenDone(cur.processed_at)}. Apply it again? Its costs are set again and its set-up fees replaced.`)) return;
   a.saving = true; $("aiConfirm").disabled = true;
