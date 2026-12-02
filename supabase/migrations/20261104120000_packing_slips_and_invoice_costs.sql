@@ -1,4 +1,10 @@
 -- ============================================================
+-- DON'T RUN THIS FILE AGAIN. It has run on the live project.
+-- It runs without an error, but it puts back the old
+-- apparel.receive_packing_slip, which lets the same packing slip
+-- be received twice. If it was run again by mistake, run
+-- 20261202120000_block_repeat_packing_slips.sql straight after.
+-- ============================================================
 -- Packing slips receive stock; invoices set costs.
 --
 -- What arrived and what it cost come from two different papers:

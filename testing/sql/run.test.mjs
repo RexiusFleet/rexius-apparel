@@ -153,6 +153,56 @@ test("a packing slip adds stock and leaves cost alone; an invoice sets cost and 
   assert.equal(await cost(), 11.5, "a refused invoice changes nothing");
 });
 
+test("the same packing slip can't be received twice; a second slip for the same order only when asked for", async () => {
+  const { s, db, item, admin, onHand, tx } = await setup();
+  const doc = async (type = "packing_slip", vendor = "Acme", is_test = false) =>
+    (await s.one("insert into apparel.invoices (vendor, doc_type, file_path, file_name, uploaded_by, is_test) values ($1, $2, gen_random_uuid()::text, 'f.pdf', $3, $4) returning id", [vendor, type, admin, is_test])).id;
+  const receive = (id, header, qty = 2) => s.q("select apparel.receive_packing_slip($1, $2, $3)", [id, header, [{ item_id: item, qty }]]);
+  const hint = async (fn) => { try { await fn(); return null; } catch (e) { await db.exec("rollback").catch(() => {}); return e.hint; } };
+  await s.login(admin);
+
+  // The same upload, read again.
+  const slip = await doc();
+  await receive(slip, { vendor: "Acme, Inc.", order_no: "77" });
+  assert.match(await s.fails(() => receive(slip, { vendor: "Acme", order_no: "77", allow_repeat_order: true })), /already received on .* can't be received again/);
+  assert.equal(await hint(() => receive(slip, { vendor: "Acme", order_no: "77" })), "already_used");
+  assert.equal(await onHand(), 2);
+
+  // The same slip photographed again: new upload, same vendor (written differently) and order number.
+  const again = await doc("packing_slip", "Unknown vendor");
+  assert.match(await s.fails(() => receive(again, { vendor: "ACME Co", order_no: " 77 " })), /Order 77 from Acme, Inc. was already received on .* counted twice/);
+  assert.equal(await hint(() => receive(again, { vendor: "acme", order_no: "77" })), "repeat_order");
+  assert.equal(await onHand(), 2, "refused, nothing added");
+  assert.equal((await s.one("select processed_at from apparel.invoices where id = $1", [again])).processed_at, null, "refused, document not marked");
+  // A real second box of the same order, after "Receive it again?".
+  await receive(again, { vendor: "Acme", order_no: "77", allow_repeat_order: true }, 3);
+  assert.equal(await onHand(), 5);
+
+  // Another vendor, another order number, a slip with no order number, or the test side: not repeats.
+  await receive(await doc(), { vendor: "Other Co", order_no: "77" });
+  await receive(await doc(), { vendor: "Acme", order_no: "78" });
+  await receive(await doc(), { vendor: "Acme", order_no: "" });
+  await receive(await doc("packing_slip", "Acme", true), { vendor: "Acme", order_no: "77" });
+  assert.equal(await onHand(), 13);
+
+  // An invoice already applied, or a document already used on Receive one item, can't be received as a slip.
+  const inv = await doc("invoice");
+  await s.q("select apparel.apply_invoice_costs($1, $2, $3)", [inv, { vendor: "Acme", invoice_no: "A1" }, []]);
+  assert.match(await s.fails(() => receive(inv, { vendor: "Acme" })), /already used as an invoice/);
+  const manual = await doc();
+  await tx("receive", 1, { invoice_id: manual });
+  assert.match(await s.fails(() => receive(manual, { vendor: "Acme", order_no: "90" })), /already been received against this document/);
+  assert.equal(await onHand(), 14);
+});
+
+test("the database's vendor names follow the same rules as the page and the document reader", async () => {
+  const { s } = await setup();
+  const { normVendor } = await import("../../supabase/functions/invoice-extract/spread.ts");
+  for (const v of ["Sample Screen Printing, Inc.", "A & B Uniforms LLC", "  Acme   Co. ", "Smith Company Corp", "Hi-Vis (West) Ltd", "", "Inc"]) {
+    assert.equal((await s.one("select apparel.norm_vendor($1) n", [v])).n, normVendor(v), v);
+  }
+});
+
 /* ---------------- Low-stock alerts ---------------- */
 
 test("an alert is queued once, when stock crosses the reorder point", async () => {
@@ -304,7 +354,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -326,6 +376,20 @@ test("the old coding reports file run again breaks coding reports, and the check
   assert.match(await s.fails(() => report(inv)), /employees/);
   assert.equal(await rerun(db, "20261118120000_checkout_by_department"), null);
   assert.equal((await report(inv)).saved, false, "coding reports work again");
+});
+
+// Another one: the first packing slip file puts back the receive function that allowed a slip twice.
+test("the old packing slip file run again lets a slip be received twice, and the block file puts the check back", async () => {
+  const { db, s, item, admin } = await setup();
+  const blocks = async () => (await s.one("select prosrc like '%repeat_order%' b from pg_proc where proname = 'receive_packing_slip'")).b;
+  assert.equal(await rerun(db, "20261104120000_packing_slips_and_invoice_costs"), null, "it runs without any error");
+  assert.equal(await blocks(), false);
+  assert.equal(await rerun(db, "20261202120000_block_repeat_packing_slips"), null);
+  assert.equal(await blocks(), true);
+  await s.login(admin);
+  const slip = (await s.one("insert into apparel.invoices (vendor, doc_type, file_path, file_name, uploaded_by) values ('Acme', 'packing_slip', 'x', 'f.pdf', $1) returning id", [admin])).id;
+  await s.q("select apparel.receive_packing_slip($1, $2, $3)", [slip, { vendor: "Acme" }, [{ item_id: item, qty: 1 }]]);
+  assert.match(await s.fails(() => s.q("select apparel.receive_packing_slip($1, $2, $3)", [slip, { vendor: "Acme" }, [{ item_id: item, qty: 1 }]])), /already received/);
 });
 
 /* ---------------- Runner ---------------- */

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202172612">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202184353">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1609,16 +1609,25 @@ async function confirmSlipReceive() {
     if (!l.item_id) return toast(`Line ${i + 1} needs an item, or tick Skip line.`, true);
     if (!/^\d+$/.test(String(l.qty).trim()) || parseInt(l.qty) < 1) return toast(`Line ${i + 1} needs a whole quantity of 1 or more.`, true);
   }
+  // The database refuses a document that was already used, and a repeat vendor order unless allow_repeat_order
+  // is sent (apparel.receive_packing_slip). These checks only ask sooner; the database has the last word.
+  const cur = S.invoices.find((v) => v.id === a.doc.id);
+  if (cur?.processed_at) return toast(`This packing slip was already received on ${whenDone(cur.processed_at)}. It can't be received again.`, true);
   const order = a.header.order_no.trim();
   const dup = order && S.invoices.find((v) => v.id !== a.doc.id && rowInScope(v) && v.doc_type === "packing_slip" && v.processed_at && (v.order_no || "").trim().toLowerCase() === order.toLowerCase() && normVendor(v.vendor) === normVendor(vendor));
-  if (dup && !confirm(`Order ${order} from ${dup.vendor} was already received on ${whenDone(dup.processed_at)}. Receive it again? The stock would be counted twice.`)) return;
-  const cur = S.invoices.find((v) => v.id === a.doc.id);
-  if (cur?.processed_at && !confirm(`This packing slip was already received on ${whenDone(cur.processed_at)}. Receive it again? The stock would be counted twice.`)) return;
+  if (dup && !confirm(`Order ${order} from ${dup.vendor} was already received on ${whenDone(dup.processed_at)}. Receive it again? Only do this for a second box of the same order. The stock would be counted twice.`)) return;
   a.saving = true; $("aiConfirm").disabled = true;
   const p_lines = lines.map((l) => ({ item_id: l.item_id, qty: parseInt(l.qty),
     notes: `Packing slip: ${withSize(l)}${l.qty_ordered != null && Number(l.qty_ordered) !== parseInt(l.qty) ? ` (ordered ${l.qty_ordered})` : ""}` }));
-  const { error } = await sb.rpc("receive_packing_slip", { p_document_id: a.doc.id, p_header: { vendor, order_no: order, date: a.header.date || "" }, p_lines });
-  if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; return fail(error, "Couldn't receive the packing slip"); }
+  const send = (allow) => sb.rpc("receive_packing_slip", { p_document_id: a.doc.id, p_header: { vendor, order_no: order, date: a.header.date || "", allow_repeat_order: allow }, p_lines });
+  let { error } = await send(!!dup);
+  // Received from another screen since this one loaded: ask now.
+  if (error?.hint === "repeat_order" && confirm(`${error.message} Receive it again? Only do this for a second box of the same order.`)) ({ error } = await send(true));
+  if (error) {
+    a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false;
+    if (error.hint === "repeat_order" || error.hint === "already_used") { loadInvoices(); return toast(error.message, true); }
+    return fail(error, "Couldn't receive the packing slip");
+  }
   await saveMatches(lines, vendor);
   const n = p_lines.reduce((t, l) => t + l.qty, 0);
   toast(`Received ${plural(n, "piece")} on ${plural(p_lines.length, "line")} from ${vendor}`);
