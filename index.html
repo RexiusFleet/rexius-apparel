@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202234020">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202235027">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -728,7 +728,7 @@ const VIEW_AS_KEY = "apparel.viewAsCheckout";
 let toastTimer;
 function toast(msg, isErr = false) {
   const t = $("toast"); t.textContent = msg; t.className = "show" + (isErr ? " err" : "");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = ""), isErr ? 5000 : 2600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = ""), Math.max(isErr ? 5000 : 2600, String(msg).length * 60));   // long ones stay long enough to read
 }
 function fail(err, ctx) { console.error(ctx, err); toast((ctx ? ctx + ": " : "") + (err?.message || err), true); }
 
@@ -1688,17 +1688,22 @@ function syncAiHeader() {
   if ($("aiHSetup")) a.header.setup_fees = $("aiHSetup").value;
 }
 // Saves the lines ticked Remember and counts a use of every Known match left as it was (apparel.record_vendor_matches),
-// so a match's Used count is the number of confirmed documents that used it.
+// so a match's Used count is the number of confirmed documents that used it. Called after the document is saved, so a
+// failure here doesn't undo anything: it returns a sentence for the caller's toast ("" when saved or nothing to save).
 async function saveMatches(lines, vendor) {
   const rows = lines.filter((l) => l.item_id && (l.remember || l.match === "alias")).map((l) => ({
     vendor, vendor_key: normVendor(vendor), vendor_sku: l.vendor_sku || null, description: l.description || null, color: l.color || null, size: l.size || null, design: l.design || null,
     alias_key: aliasKey(l.vendor_sku, l.description, l.color, l.size, l.design), item_id: l.item_id
   })).filter((r) => r.alias_key && r.vendor_key);
   const seen = new Set(); const uniq = rows.filter((r) => !seen.has(r.alias_key) && seen.add(r.alias_key));
-  if (!uniq.length) return;
+  if (!uniq.length) return "";
   const { error } = await sb.rpc("record_vendor_matches", { p_rows: uniq });
-  if (error) console.warn("Couldn't save vendor matches", error);
+  if (!error) return "";
+  console.warn("Couldn't save vendor matches", error);
+  return `The vendor line matches weren't saved, so next time these lines may need their items picked again (${String(error.message).replace(/\.$/, "")})`;
 }
+// A toast message with saveMatches' sentence after it, if any, without a doubled full stop ("Co." ends some vendor names).
+const withNote = (msg, note) => note ? `${msg.replace(/\.?$/, ".")} ${note}` : msg;
 const whenDone = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
 async function confirmSlipReceive() {
   if (S.ai.saving) return;
@@ -1729,9 +1734,9 @@ async function confirmSlipReceive() {
     if (error.hint === "repeat_order" || error.hint === "already_used") { loadInvoices(); return toast(error.message, true); }
     return fail(error, "Couldn't receive the packing slip");
   }
-  await saveMatches(lines, vendor);
+  const matchNote = await saveMatches(lines, vendor);
   const n = p_lines.reduce((t, l) => t + l.qty, 0);
-  toast(`Received ${plural(n, "piece")} on ${plural(p_lines.length, "line")} from ${vendor}`);
+  toast(withNote(`Received ${plural(n, "piece")} on ${plural(p_lines.length, "line")} from ${vendor}`, matchNote), !!matchNote);
   clearAi(); await loadRefs(); window.scrollTo(0, 0);
 }
 async function confirmInvoiceCosts() {
@@ -1765,13 +1770,13 @@ async function confirmInvoiceCosts() {
   }
   const { data, error } = await sb.rpc("apply_invoice_costs", { p_document_id: a.doc.id, p_header: { vendor, invoice_no: a.header.invoice_no.trim(), date: a.header.date || "", total: totalRaw, setup_fees: setupRaw }, p_lines });
   if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; if (remake) loadInvoices(); return fail(error, remake ? "The coding report was deleted, but the costs couldn't be updated" : "Couldn't update the costs"); }
-  await saveMatches(lines, vendor);
+  const matchNote = await saveMatches(lines, vendor);
   const changed = data ?? combined.length, keptN = combined.length - changed;
-  toast(`Updated ${plural(changed, "item cost")}${keptN > 0 ? `. ${plural(keptN, "item")} kept the cost from a newer invoice` : ""}${setup ? `. Set-up fees of ${money(setup)} go to department ${SETUP_FEE_DEPT_CODE}` : ""}`);
+  toast(withNote(`Updated ${plural(changed, "item cost")}${keptN > 0 ? `. ${plural(keptN, "item")} kept the cost from a newer invoice` : ""}${setup ? `. Set-up fees of ${money(setup)} go to department ${SETUP_FEE_DEPT_CODE}` : ""}`, matchNote), !!matchNote);
   const docId = a.doc.id;
   clearAi(); await loadRefs(); window.scrollTo(0, 0);
   if (totalRaw !== "") await openCodingReport(docId);   // coded with the department charges since the last invoice
-  else toast("Costs updated. Add the invoice total under Admin, Documents to make its coding report.");
+  else toast(withNote("Costs updated. Add the invoice total under Admin, Documents to make its coding report.", matchNote), !!matchNote);
 }
 async function loadAliases() {
   if (!isAdmin()) return;
