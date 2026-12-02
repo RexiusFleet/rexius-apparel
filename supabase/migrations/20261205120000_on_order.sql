@@ -27,7 +27,11 @@
 -- error if run again and changes nothing.
 --
 -- Run before deploying low-stock-alert and pushing the page that
--- go with it. Safe to re-run.
+-- go with it. Safe to re-run until 20261206120000_record_counts.sql
+-- has run. After that, running this file again stops with an error
+-- ("cannot drop columns from view") and changes nothing: the record
+-- counts file holds the current version of apparel.inventory. The
+-- functions above are still current here.
 -- ============================================================
 
 begin;

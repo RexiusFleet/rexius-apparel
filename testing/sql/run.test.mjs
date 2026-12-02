@@ -563,6 +563,44 @@ test("on order: no reminders for 3 weeks, then weekly again, and the emails can 
   assert.deepEqual(c, { reminder: true, on_order_note: "due Dec 10" });
 });
 
+test("a count is recorded even when it matches, changes stock only by the difference, and is admin-only", async () => {
+  const { s, item, admin, pat, tx, onHand } = await setup();
+  const counted = async () => (await s.one("select last_counted_at, last_counted_by from apparel.items where id = $1", [item]));
+  const adjusts = async () => (await s.q("select qty_change, notes, performed_by from apparel.transactions where item_id = $1 and type = 'adjust' order by id", [item]));
+  await tx("receive", 10);
+  assert.equal((await counted()).last_counted_at, null, "never counted");
+  await s.as(pat, async () => assert.match(await s.fails(() => s.q("select apparel.record_count($1, 10)", [item])), /Only admins/));
+  await s.login(admin);
+  assert.deepEqual((await s.one("select apparel.record_count($1, 10) r", [item])).r, { rack_before: 10, change: 0, on_hand: 10 });
+  assert.equal((await adjusts()).length, 0, "a matching count adds no adjustment");
+  assert.notEqual((await counted()).last_counted_at, null); assert.equal((await counted()).last_counted_by, admin);
+  assert.deepEqual((await s.one("select apparel.record_count($1, 7, ' damaged ') r", [item])).r, { rack_before: 10, change: -3, on_hand: 7 });
+  assert.deepEqual(await adjusts(), [{ qty_change: -3, notes: "damaged", performed_by: admin }]);
+  // With stock in overflow, the count is the rack's and overflow stays.
+  await s.q("select apparel.move_overflow($1, 5)", [item]);   // 2 on the rack, 5 in overflow
+  assert.deepEqual((await s.one("select apparel.record_count($1, 4) r", [item])).r, { rack_before: 2, change: 2, on_hand: 9 });
+  assert.equal(await onHand(), 9);
+  assert.match(await s.fails(() => s.q("select apparel.record_count($1, -1)", [item])), /actual count/);
+  const v = await s.as(admin, () => s.one("select last_counted_at is not null as counted from apparel.inventory where id = $1", [item]));
+  assert.equal(v.counted, true, "the page sees it");
+});
+
+test("the record counts file fills in last counted from earlier adjustments, once", async () => {
+  const db = await buildDatabase({ upTo: "20261205120000_on_order" });
+  const s = session(db);
+  const ada = await s.addUser("Ada", "admin");
+  const [a, b] = [(await s.one("insert into apparel.items (sku, name, unit_cost, reorder_threshold) values ('A', 'A', 1, 1) returning id")).id,
+    (await s.one("insert into apparel.items (sku, name, unit_cost, reorder_threshold) values ('B', 'B', 1, 1) returning id")).id];
+  await s.q("insert into apparel.transactions (type, item_id, qty_change, performed_by, created_at) values ('receive', $1, 5, $2, '2026-11-01'), ('adjust', $1, -1, $2, '2026-11-10'), ('adjust', $1, 1, $2, '2026-11-20')", [a, ada]);
+  assert.equal(await rerun(db, "20261206120000_record_counts"), null);
+  const when = async (id) => (await s.one("select last_counted_at from apparel.items where id = $1", [id])).last_counted_at;
+  assert.equal(new Date(await when(a)).toISOString(), "2026-11-20T00:00:00.000Z");
+  assert.equal(await when(b), null, "never adjusted: never counted");
+  await s.q("update apparel.items set last_counted_at = null where id = $1", [a]);
+  assert.equal(await rerun(db, "20261206120000_record_counts"), null);
+  assert.equal(await when(a), null, "running it again leaves the dates alone");
+});
+
 /* ---------------- Overflow ---------------- */
 
 test("overflow moves change where stock is, never how much there is", async () => {
@@ -770,7 +808,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when these files are run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261205120000_on_order"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -779,7 +817,7 @@ test("old SQL files run again by mistake: most stop with an error and change not
   const { db, s } = await setup();
   const source = async (fn) => (await s.one("select prosrc from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'apparel' and p.proname = $1", [fn])).prosrc;
   const before = await source("queue_low_stock_alerts");
-  for (const f of ["20261102210000_low_stock_alerts", "20261118190000_item_colors", "20261118220000_checkout_users_own_activity", "20261123120000_overflow", "20261124120000_side_inventory", "20261204120000_low_stock_reminders"])
+  for (const f of ["20261102210000_low_stock_alerts", "20261118190000_item_colors", "20261118220000_checkout_users_own_activity", "20261123120000_overflow", "20261124120000_side_inventory", "20261204120000_low_stock_reminders", "20261205120000_on_order"])
     assert.notEqual(await rerun(db, f), null, `${f} should refuse to run again`);
   assert.equal(await source("queue_low_stock_alerts"), before, "the low-stock trigger is untouched");
 });

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202224728">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202234020">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -538,7 +538,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
           <div class="field narrow"><label for="invCat">Category</label><select id="invCat"><option value="">All</option></select></div>
           <div class="field narrow"><label for="invOnly">Show</label><select id="invOnly"><option value="all">All items</option><option value="low">Low stock only</option><option value="refill">Refill from overflow</option><option value="overflow">In overflow</option><option value="order">On order</option></select></div>
         </div>
-        <div class="table-wrap"><table id="invTable"><thead><tr><th><button class="sort" type="button" data-sort="item">Item</button></th><th><button class="sort" type="button" data-sort="size">Size</button></th><th><button class="sort" type="button" data-sort="sku">SKU</button></th><th class="num"><button class="sort" type="button" data-sort="on_hand">On hand</button></th><th class="num"><button class="sort" type="button" data-sort="reorder">Reorder at</button></th><th class="num admin-only"><button class="sort" type="button" data-sort="cost">Unit cost</button></th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="table-wrap"><table id="invTable"><thead><tr><th><button class="sort" type="button" data-sort="item">Item</button></th><th><button class="sort" type="button" data-sort="size">Size</button></th><th><button class="sort" type="button" data-sort="sku">SKU</button></th><th class="num"><button class="sort" type="button" data-sort="on_hand">On hand</button></th><th class="num"><button class="sort" type="button" data-sort="reorder">Reorder at</button></th><th class="num admin-only"><button class="sort" type="button" data-sort="cost">Unit cost</button></th><th class="admin-only"><button class="sort" type="button" data-sort="counted">Counted</button></th><th></th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="panel quiet admin-only">
         <h3>Recent activity</h3>
@@ -2124,7 +2124,10 @@ const INV_SORTS = {
   on_hand: (a, b) => a.on_hand - b.on_hand,
   reorder: (a, b) => a.reorder_threshold - b.reorder_threshold,
   cost: (a, b) => Number(a.unit_cost) - Number(b.unit_cost),
+  counted: (a, b) => (Date.parse(a.last_counted_at) || 0) - (Date.parse(b.last_counted_at) || 0),   // never counted is oldest
 };
+// When an item was last counted with Adjust count (admins see it). "Never" until the first count.
+const countedCell = (i) => i.last_counted_at ? esc(shortDay(i.last_counted_at)) : `<span class="as-needed">Never</span>`;
 function sortInventory(rows) {
   const { key, dir } = S.invSort; const cmp = INV_SORTS[key];
   if (!cmp) return rows.sort(byProduct);
@@ -2175,8 +2178,8 @@ function renderInventory() {
   });
   $("invJump").innerHTML = `<option value="">${prods.size ? "Choose a product…" : "No products listed"}</option>` + [...prods].map(([k, label]) => `<option value="${esc(k)}">${esc(label)}</option>`).join("");
   const tb = $("invTable").querySelector("tbody");
-  tb.innerHTML = rows.length ? rows.map((i) => `<tr class="${i.low_stock ? "low" : ""}" data-prod="${esc(prodKey(i))}"><td>${esc(itemName(i))}</td><td>${esc(i.size || "")}</td><td>${esc(i.sku)}</td><td class="num"><strong>${i.on_hand}</strong>${i.low_stock ? ' <span class="pill low">Low</span>' : ""}${i.refill ? ' <span class="pill refill">Refill</span>' : ""}${noReorder(i) && i.on_hand <= 0 ? ' <span class="pill out">Out</span>' : ""}${i.on_order_at ? ' <span class="pill ordered">On order</span>' : ""}${i.on_order_at ? `<div class="inv-split">On order since ${esc(shortDay(i.on_order_at))}${i.on_order_note ? ` · ${esc(i.on_order_note)}` : ""}</div>` : ""}${overflowOf(i) ? `<div class="inv-split">${i.on_rack} on rack · ${i.overflow} in overflow${i.overflow_location ? ` (${esc(i.overflow_location)})` : ""}</div>` : ""}</td><td class="num">${reorderCell(i)}</td><td class="num admin-only">${money(i.unit_cost)}</td><td class="actions">${isAdmin() ? `<button class="btn small" data-adjust="${i.id}">Adjust</button><button class="btn small" data-overflow="${i.id}">Overflow</button>${i.low_stock || i.on_order_at ? `<button class="btn small" data-order="${i.id}">${i.on_order_at ? "On order" : "Mark ordered"}</button>` : ""}` : ""}</td></tr>`).join("")
-    : `<tr><td colspan="7" class="empty">${S.items.some((i) => inScope(i.id)) ? "No items match." : S.testMode ? "No test items yet. Add one under Admin → Items while test mode is on." : "No items yet. Admins can add them under Admin → Items."}</td></tr>`;
+  tb.innerHTML = rows.length ? rows.map((i) => `<tr class="${i.low_stock ? "low" : ""}" data-prod="${esc(prodKey(i))}"><td>${esc(itemName(i))}</td><td>${esc(i.size || "")}</td><td>${esc(i.sku)}</td><td class="num"><strong>${i.on_hand}</strong>${i.low_stock ? ' <span class="pill low">Low</span>' : ""}${i.refill ? ' <span class="pill refill">Refill</span>' : ""}${noReorder(i) && i.on_hand <= 0 ? ' <span class="pill out">Out</span>' : ""}${i.on_order_at ? ' <span class="pill ordered">On order</span>' : ""}${i.on_order_at ? `<div class="inv-split">On order since ${esc(shortDay(i.on_order_at))}${i.on_order_note ? ` · ${esc(i.on_order_note)}` : ""}</div>` : ""}${overflowOf(i) ? `<div class="inv-split">${i.on_rack} on rack · ${i.overflow} in overflow${i.overflow_location ? ` (${esc(i.overflow_location)})` : ""}</div>` : ""}</td><td class="num">${reorderCell(i)}</td><td class="num admin-only">${money(i.unit_cost)}</td><td class="admin-only">${countedCell(i)}</td><td class="actions">${isAdmin() ? `<button class="btn small" data-adjust="${i.id}">Adjust</button><button class="btn small" data-overflow="${i.id}">Overflow</button>${i.low_stock || i.on_order_at ? `<button class="btn small" data-order="${i.id}">${i.on_order_at ? "On order" : "Mark ordered"}</button>` : ""}` : ""}</td></tr>`).join("")
+    : `<tr><td colspan="8" class="empty">${S.items.some((i) => inScope(i.id)) ? "No items match." : S.testMode ? "No test items yet. Add one under Admin → Items while test mode is on." : "No items yet. Admins can add them under Admin → Items."}</td></tr>`;
 }
 $("invTable").addEventListener("click", (e) => {
   const b = e.target.closest("[data-adjust]"); if (b) return openAdjust(b.dataset.adjust);
@@ -2229,24 +2232,22 @@ function openAdjust(id) {
   openModal(`<h2>Adjust count</h2><p>${esc(itemLabel(i))} · currently <strong>${rack}</strong> ${boxed ? `on the rack, plus <strong>${boxed}</strong> in overflow` : "on hand"}</p>
     <div class="field"><label for="adjNew">Actual count${boxed ? " on the rack" : ""}</label><input id="adjNew" type="number" inputmode="numeric" value="${rack}"></div>
     ${boxed ? `<p class="hint">Count only what's on the rack. To change the overflow count, use the Overflow button.</p>` : ""}
+    <p class="hint">Last counted: ${i.last_counted_at ? `${esc(shortDay(i.last_counted_at))}${userName(i.last_counted_by) ? ` by ${esc(userName(i.last_counted_by))}` : ""}` : "never"}. Saving records today's count, even if it matches.</p>
     <div class="field"><label for="adjNotes">Reason (optional)</label><input id="adjNotes" placeholder="e.g. damaged, found in truck" value="${esc(S.lastAdjustReason)}"></div>
-    <div class="btn-row"><button class="btn primary" id="adjSave">Save adjustment</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
+    <div class="btn-row"><button class="btn primary" id="adjSave">Save count</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
   $("adjNew").focus(); $("adjNew").select();   // type the count straight away
   $("adjSave").addEventListener("click", async () => {
     const target = parseInt($("adjNew").value); if (isNaN(target) || target < 0) return toast("Enter the actual count.", true);
     const btn = $("adjSave"); if (btn.disabled) return; btn.disabled = true;   // a second tap can't save it twice
     const notes = $("adjNotes").value.trim();   // optional: a plain recount needs no explanation
     S.lastAdjustReason = notes;   // offered again on the next Adjust, for a run of counts
-    // The change is worked out from the count as it stands now, not the one this screen loaded: a check out may have come in from another device since.
-    const cur = await sb.from("inventory").select("*").eq("id", id).single();
-    if (cur.error) { btn.disabled = false; return fail(cur.error, "Couldn't check the current count"); }
-    const rackNow = cur.data.on_hand - overflowOf(cur.data), delta = target - rackNow;
-    if (delta) {
-      const { error } = await sb.from("transactions").insert({ type: "adjust", item_id: id, qty_change: delta, performed_by: S.session.user.id, notes: notes || null });
-      if (error) { btn.disabled = false; return fail(error, "Couldn't save adjustment"); }
-    }
+    // The database works out the change from the count as it stands at that moment, holding off any check out on
+    // another device until it's saved, records an adjustment only if the count differs, and stamps it as counted.
+    const { data, error } = await sb.rpc("record_count", { p_item_id: id, p_rack_count: target, p_notes: notes });
+    if (error) { btn.disabled = false; return fail(error, error.code === "PGRST202" ? "Counting isn't set up yet: run the record counts SQL first (README, Finding and counting items)" : "Couldn't save the count"); }
+    const rackNow = data.rack_before, delta = data.change;
     closeModal();
-    if (delta || rackNow !== rack) toast(`Set ${itemLabel(i)} to ${target}${boxed ? " on the rack" : ""}${rackNow !== rack ? `. It had changed from ${rack} to ${rackNow} since this screen loaded` : ""}`);
+    toast(`${delta ? `Set ${itemLabel(i)} to ${target}${boxed ? " on the rack" : ""}` : `Counted ${itemLabel(i)}: ${target}, no change`}${rackNow !== rack ? `. It had changed from ${rack} to ${rackNow} since this screen loaded` : ""}`);
     await refreshInventory(); loadActivity();
   });
 }
