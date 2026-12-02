@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202215825">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202220008">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -886,7 +886,8 @@ function renderPicklist(el, q, onPick) {
   filterItems(q).forEach((it) => { const k = it.name.trim().toLowerCase(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); });
   // Side inventory products (every size and colour in side inventory) go last, under their own heading.
   const sideGroup = (items) => items.every(isSide);
-  const list = [...groups.values()].sort((a, b) => (sideGroup(a) - sideGroup(b)) || a[0].name.localeCompare(b[0].name)).slice(0, 40);
+  // Every matching product, so none is ever left off the end (side inventory, listed last, was the first to go).
+  const list = [...groups.values()].sort((a, b) => (sideGroup(a) - sideGroup(b)) || a[0].name.localeCompare(b[0].name));
   el.innerHTML = list.length ? "" : `<div class="empty">No matching items.</div>`;
   list.forEach((items, n) => {
     if (sideGroup(items) && (n === 0 || !sideGroup(list[n - 1]))) {
