@@ -520,6 +520,37 @@ test("coding report: check outs on reports saved before the split moved over who
   assert.deepEqual((await report(await invoice(50))).lines.map((l) => Number(l.amount)), [50], "only the other one is waiting");
 });
 
+test("coding report: its invoice's total, set-up fees and type can't change while the report is saved", async () => {
+  const { s, item, invoice, out, report } = await codingSetup();
+  await out(2, 1);
+  const inv = await invoice(100, 10);
+  await report(inv, true);
+  const edit = (set, params = []) => s.q(`update apparel.invoices set ${set} where id = $1`, [inv, ...params]);
+  for (const set of ["total = 140", "setup_fees = 25", "setup_fees = null", "doc_type = 'packing_slip'"])
+    assert.match(await s.fails(() => edit(set)), /Delete the report first/, set);
+  await edit("vendor = 'Acme Two', invoice_no = 'B2', invoice_date = '2026-12-01', notes = 'fixed', total = 100.00, setup_fees = 10");
+  assert.equal((await s.one("select vendor from apparel.invoices where id = $1", [inv])).vendor, "Acme Two", "the rest still edits");
+
+  // Applying it again: the same figures go through, new ones are refused and change nothing.
+  const apply = (total, setup_fees) => s.q("select apparel.apply_invoice_costs($1, $2, $3)", [inv, { vendor: "Acme Two", invoice_no: "B2", date: "2026-12-01", total, setup_fees }, [{ item_id: item, qty: 1, new_cost: 12 }]]);
+  await apply("100", "10");
+  assert.match(await s.fails(() => apply("120", "10")), /Delete the report first/);
+  await s.q("update apparel.items set unit_cost = 10 where id = $1", [item]);
+  assert.match(await s.fails(() => apply("100", "12")), /Delete the report first/);
+  assert.equal(Number((await s.one("select unit_cost from apparel.items where id = $1", [item])).unit_cost), 10, "a refused apply sets no cost");
+
+  // With the report deleted, the change goes through and the report is made again from the new figures.
+  await s.q("delete from apparel.coding_reports where invoice_id = $1", [inv]);
+  await edit("total = 140, setup_fees = 25");
+  const r = await report(inv, true);
+  assert.deepEqual([r.report.invoice_total, r.report.setup_fees, r.report.charges_total, r.report.stock_up].map(Number), [140, 25, 20, 95]);
+
+  // An invoice with no setup fees, applied again with the box left blank.
+  const plain = await invoice(30);
+  await report(plain, true);
+  await s.q("select apparel.apply_invoice_costs($1, $2, $3)", [plain, { vendor: "Acme", invoice_no: "A30", date: "", total: "30", setup_fees: "" }, [{ item_id: item, qty: 1, new_cost: 12 }]]);
+});
+
 test("coding report: test items' check outs never land on a real invoice", async () => {
   const { s, admin, dept20, invoice, out, report } = await codingSetup();
   const testItem = (await s.one("select id from apparel.items where is_test limit 1")).id;
@@ -539,7 +570,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });

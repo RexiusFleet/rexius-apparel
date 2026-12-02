@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202202912">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202203551">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1717,11 +1717,17 @@ async function confirmInvoiceCosts() {
   const kept = keptItems(a);
   if (kept.length && !confirm(`${kept.length === 1 ? "1 item keeps its current cost" : `${kept.length} items keep their current cost`}, because a newer invoice already set ${kept.length === 1 ? "it" : "them"}:\n\n${kept.map((x) => `• ${x.name}: stays at ${money(x.cost)} (${x.newer.label}, ${fmtDate(x.newer.date)})`).join("\n")}\n\nSave this invoice anyway? Its other costs, set-up fees and total are saved as usual.`)) return;
   const cur = S.invoices.find((v) => v.id === a.doc.id);
-  if (cur?.processed_at && !confirm(`This invoice was already applied on ${whenDone(cur.processed_at)}. Apply it again? Its costs are set again and its set-up fees replaced.`)) return;
+  const remake = cur?.has_report && codedFiguresChange(cur, totalRaw === "" ? null : Number(totalRaw), setup, "invoice");
+  if (remake && !confirm(remakeQuestion(cur, totalRaw !== ""))) return;
+  if (cur?.processed_at && !remake && !confirm(`This invoice was already applied on ${whenDone(cur.processed_at)}. Apply it again? Its costs are set again and its set-up fees replaced.`)) return;
   a.saving = true; $("aiConfirm").disabled = true;
   const p_lines = combined.map(({ lines: _n, ...r }) => r);
+  if (remake) {
+    const del = await sb.from("coding_reports").delete().eq("invoice_id", a.doc.id);
+    if (del.error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; return fail(del.error, "Couldn't delete the coding report"); }
+  }
   const { data, error } = await sb.rpc("apply_invoice_costs", { p_document_id: a.doc.id, p_header: { vendor, invoice_no: a.header.invoice_no.trim(), date: a.header.date || "", total: totalRaw, setup_fees: setupRaw }, p_lines });
-  if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; return fail(error, "Couldn't update the costs"); }
+  if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; if (remake) loadInvoices(); return fail(error, remake ? "The coding report was deleted, but the costs couldn't be updated" : "Couldn't update the costs"); }
   await saveMatches(lines, vendor);
   const changed = data ?? combined.length, keptN = combined.length - changed;
   toast(`Updated ${plural(changed, "item cost")}${keptN > 0 ? `. ${plural(keptN, "item")} kept the cost from a newer invoice` : ""}${setup ? `. Set-up fees of ${money(setup)} go to department ${SETUP_FEE_DEPT_CODE}` : ""}`);
@@ -1921,9 +1927,20 @@ $("invoicesTable").addEventListener("click", async (e) => {
       let total, setup_fees;
       try { total = num("ieTotal", "Total"); setup_fees = num("ieSetup", "Set-up fees"); } catch (err) { return toast(err.message, true); }
       const doc_type = $("ieType").value;
+      // A saved coding report was made with this invoice's total, set-up fees and type, and the database
+      // won't let them change under it: offer to delete the report, then make it again from the new figures.
+      const remake = v.has_report && codedFiguresChange(v, total, doc_type === "invoice" ? setup_fees : null, doc_type);
+      if (remake && !confirm(remakeQuestion(v, doc_type === "invoice" && total != null))) return;
+      $("ieSave").disabled = true;
+      if (remake) {
+        const del = await sb.from("coding_reports").delete().eq("invoice_id", v.id);
+        if (del.error) { $("ieSave").disabled = false; return fail(del.error, "Couldn't delete the coding report"); }
+      }
       const { error } = await sb.from("invoices").update({ doc_type, vendor, invoice_no: $("ieNo").value.trim() || null, order_no: $("ieOrder").value.trim() || null, invoice_date: $("ieDate").value || null,
         total, setup_fees: doc_type === "invoice" ? setup_fees : null, notes: $("ieNotes").value.trim() || null }).eq("id", v.id);
-      if (error) return fail(error, "Couldn't save"); closeModal(); toast("Document saved"); await loadInvoices();
+      if (error) { await loadInvoices(); return fail(error, remake ? "The coding report was deleted, but the changes couldn't be saved" : "Couldn't save"); }
+      closeModal(); toast(remake ? "Document saved and its coding report deleted" : "Document saved"); await loadInvoices();
+      if (remake && doc_type === "invoice" && total != null) await openCodingReport(v.id);   // a preview, made from the new figures
     });
   }
 });
@@ -1938,6 +1955,17 @@ $("invoicesTable").addEventListener("click", async (e) => {
    apparel.coding_report() does the arithmetic and the saving.
    ========================================================= */
 const isPart = (l) => Number(l.amount) !== Number(l.full_amount);
+// A saved report keeps the total, set-up fees and type it was made with (the database refuses to change them
+// under it), so changing any of them means deleting the report and making it again. A blank set-up fee is 0.
+function codedFiguresChange(v, total, setup, docType) {
+  const n = (x) => (x == null || x === "" ? null : Number(x));
+  return n(total) !== n(v.total) || (Number(setup) || 0) !== (Number(v.setup_fees) || 0) || docType !== v.doc_type;
+}
+function remakeQuestion(v, remade) {
+  return `${docLabel(v)} has a saved coding report, made with a total of ${money(v.total)}${Number(v.setup_fees) ? ` and set-up fees of ${money(v.setup_fees)}` : ""}.\n\n`
+    + `This change deletes that report, so what it charged goes back in line${remade ? ", and a new report opens as a preview, made from the new figures. Save it to keep it" : ""}.\n\n`
+    + `If accounting already has the old report, let them know it changed.\n\nGo ahead?`;
+}
 async function openCodingReport(invoiceId, save = false) {
   const { data, error } = await sb.rpc("coding_report", { p_invoice_id: invoiceId, p_save: save });
   if (error) return fail(error, save ? "Couldn't save the coding report" : "Couldn't build the coding report");
