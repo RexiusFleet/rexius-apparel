@@ -7,7 +7,10 @@
 // above its reorder point to at or below it, then call this function through
 // pg_net (supabase/migrations/20261102210000_low_stock_alerts.sql). An item
 // with stock boxed in overflow (20261123120000_overflow.sql) gets a "refill"
-// alert instead when only its rack reaches the reorder point. The call
+// alert instead when only its rack reaches the reorder point. Each weekday at
+// 7 am Pacific, pg_cron queues a reminder for anything still low a week after
+// its last email (20261204120000_low_stock_reminders.sql), and every email
+// lists whatever else is low under "Also low stock". The call
 // carries nothing: the function claims whatever is due in that queue, sends
 // it and records the outcome on each row. A stray call can't send anything
 // that isn't already due, so there is no caller authentication.
@@ -37,7 +40,7 @@
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import nodemailer from "npm:nodemailer@9.1.1";
-import { planEmails, type Alert, type AppUser } from "./message.ts";
+import { planEmails, type Alert, type AppUser, type LowItem } from "./message.ts";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -106,7 +109,12 @@ async function sendDue(admin: SupabaseClient) {
     throw new HttpError(500, message);
   }
 
-  const plan = planEmails(alerts, (users ?? []) as AppUser[], APP_URL);
+  // Everything else that is Low or needs a Refill right now, listed under "Also low stock". The alerts
+  // still go out without it if this fails (or before 20261204120000_low_stock_reminders.sql has run).
+  const { data: lowNow, error: lowErr } = await admin.rpc("low_stock_items");
+  if (lowErr) console.error("low-stock-alert couldn't list what else is low", lowErr.message);
+
+  const plan = planEmails(alerts, (users ?? []) as AppUser[], APP_URL, lowErr ? [] : ((lowNow ?? []) as LowItem[]));
   for (const f of plan.failed) {
     await record(admin, f.ids, { status: "failed", error: f.reason });
     counts.failed += f.ids.length;

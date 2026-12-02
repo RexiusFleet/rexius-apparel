@@ -450,6 +450,74 @@ test("undoing a receive can alert; a stock change never fails because of the ale
   assert.equal((await s.q("select 1 from apparel.low_stock_alerts")).length, 2, "still recorded and still queued");
 });
 
+test("low stock right now lists Low and Refill items, with when each was last emailed", async () => {
+  const { s, item, admin, tx } = await setup();   // reorder point 2
+  const add = async (sku, threshold, active = true) => (await s.one("insert into apparel.items (sku, name, unit_cost, reorder_threshold, active) values ($1, $1, 5, $2, $3) returning id", [sku, threshold, active])).id;
+  await add("ZZ-NONE", null); await add("ZZ-OFF", 5, false); await add("ZZ-FINE", 0);   // as needed (left out), inactive (left out), and a reorder point of 0 at 0 (Low)
+  const box = await add("ZZ-BOX", 2);
+  await tx("receive", 3); await tx("checkout", -1);   // 2: Low, emailed
+  await s.q("update apparel.low_stock_alerts set status = 'sent', sent_at = '2026-11-30T17:00:00Z' where item_id = $1", [item]);
+  await tx("receive", 10, { item_id: box });
+  await s.login(admin); await s.q("select apparel.move_overflow($1, 8)", [box]); await s.login(null);   // rack 2: Refill
+  const rows = await s.q("select sku, on_hand, overflow, kind, last_emailed from apparel.low_stock_items() where sku in ('VEST-L', 'ZZ-NONE', 'ZZ-OFF', 'ZZ-FINE', 'ZZ-BOX') order by sku");
+  assert.deepEqual(rows.map((r) => [r.sku, r.on_hand, r.overflow, r.kind, r.last_emailed && new Date(r.last_emailed).toISOString()]), [
+    ["VEST-L", 2, 0, "low", "2026-11-30T17:00:00.000Z"],
+    ["ZZ-BOX", 10, 8, "refill", null],
+    ["ZZ-FINE", 0, 0, "low", null],
+  ]);
+  await s.as(admin, async () => assert.match(await s.fails(() => s.q("select * from apparel.low_stock_items()")), /permission denied/, "only the email function reads it"));
+});
+
+test("an item still low a week after its last email gets a reminder, on weekday mornings at 7 Pacific", async () => {
+  const { s, item, tx } = await setup();
+  const at = async (t) => (await s.one("select apparel.queue_low_stock_reminders(false, $1) n", [t])).n;
+  const mine = () => s.q("select on_hand, reminder from apparel.low_stock_alerts where item_id = $1 order by id", [item]);
+  const calls = async () => Number((await s.one("select count(*) n from net.calls")).n);
+  await tx("receive", 3); await tx("checkout", -1);   // Low: the first email
+  await s.q("update apparel.low_stock_alerts set status = 'sent', sent_at = created_at, created_at = '2026-11-30T17:00:00Z' where item_id = $1", [item]);   // Monday Nov 30
+  await at("2026-12-04T15:00:00Z"); assert.equal((await mine()).length, 1, "Friday: only 4 days on");
+  assert.equal(await at("2026-12-05T15:00:00Z"), 0, "never at the weekend");
+  assert.equal(await at("2026-12-07T14:00:00Z"), 0, "6 am Pacific: not yet");
+  const before = await calls();
+  assert.ok(await at("2026-12-07T15:00:00Z") > 0, "Monday Dec 7, 7 am Pacific");
+  assert.deepEqual(await mine(), [{ on_hand: 2, reminder: false }, { on_hand: 2, reminder: true }]);
+  assert.equal(await calls(), before + 1, "the email function is called");
+  await at("2026-12-08T15:00:00Z"); assert.equal((await mine()).length, 2, "not again the next day");
+  await s.q("update apparel.low_stock_alerts set status = 'sent' where item_id = $1", [item]);
+  await at("2026-12-14T15:00:00Z"); assert.equal((await mine()).length, 3, "and again a week later");
+  // A reminder whose email failed for good doesn't hold off the next one.
+  await s.q("update apparel.low_stock_alerts set status = 'failed', attempts = 5 where item_id = $1 and created_at = '2026-12-14T15:00:00Z'", [item]);
+  await at("2026-12-15T15:00:00Z"); assert.equal((await mine()).length, 4);
+  // Restocked above the reorder point: no more reminders.
+  await s.q("update apparel.low_stock_alerts set status = 'sent' where item_id = $1", [item]);
+  await tx("receive", 5);
+  await at("2026-12-28T15:00:00Z"); assert.equal((await mine()).length, 4);
+  // Every reminder in the scheduled run is for a real item.
+  assert.equal((await s.q("select 1 from apparel.low_stock_alerts where reminder and is_test")).length, 0);
+});
+
+test("test items are reminded about only when asked, to whoever made the change, and the email function sees it's a reminder", async () => {
+  const { s, admin, tx } = await setup();
+  const t = (await s.one("select id from apparel.items where sku = 'TEST-M'")).id;
+  await s.login(admin); await tx("receive", 3, { item_id: t }); await tx("adjust", -1, { item_id: t }); await s.login(null);   // 2: Low
+  await s.q("update apparel.low_stock_alerts set status = 'sent', sent_at = '2026-11-30T17:00:00Z' where item_id = $1", [t]);
+  await s.q("select apparel.queue_low_stock_reminders(false, '2026-12-21T15:00:00Z')");
+  assert.equal((await s.q("select 1 from apparel.low_stock_alerts where reminder and is_test")).length, 0, "the morning check leaves test items alone");
+  assert.equal((await s.one("select apparel.queue_low_stock_reminders(p_test => true) n")).n, 1, "only the test item that alerted");
+  const claimed = await s.q("select sku, reminder, triggered_by, last_emailed from apparel.claim_low_stock_alerts() where is_test");
+  assert.deepEqual(claimed.map((c) => [c.sku, c.reminder, c.triggered_by, new Date(c.last_emailed).toISOString()]), [["TEST-M", true, admin, "2026-11-30T17:00:00.000Z"]]);
+});
+
+test("the reminder file schedules the morning check when pg_cron is on", async () => {
+  const { db, s } = await setup();
+  await s.q("create schema cron");
+  await s.q("create table cron.jobs (name text primary key, schedule text, command text)");
+  await s.q("create function cron.schedule(n text, sch text, cmd text) returns bigint language sql as $$ insert into cron.jobs values (n, sch, cmd) on conflict (name) do update set schedule = excluded.schedule, command = excluded.command returning 1::bigint $$");
+  assert.equal(await rerun(db, "20261204120000_low_stock_reminders"), null);
+  assert.equal(await rerun(db, "20261204120000_low_stock_reminders"), null);
+  assert.deepEqual(await s.q("select * from cron.jobs"), [{ name: "apparel-low-stock-reminders", schedule: "0 14,15 * * *", command: "select apparel.queue_low_stock_reminders()" }]);
+});
+
 /* ---------------- Overflow ---------------- */
 
 test("overflow moves change where stock is, never how much there is", async () => {
@@ -657,7 +725,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261204120000_low_stock_reminders"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });

@@ -18,7 +18,7 @@ This repository is public, and GitHub Pages serves every file in it. Never commi
 - **`supabase/functions/`:** Edge Functions. Gateway settings are in `supabase/config.toml`, and all deploy with `--no-verify-jwt`.
   - `admin-users`: admin-only user management, including each user's department.
   - `invoice-extract`: reads a packing slip or invoice with Claude and returns lines for review. Secret: `ANTHROPIC_API_KEY_APPAREL`. Matching keys and fee spreading are in `spread.ts`, with copies in `index.html` that must stay identical.
-  - `low-stock-alert`: emails every active admin when a stock change drops an item to its reorder point, or drops its rack there while overflow has more (a refill alert). Database triggers call it through pg_net, and it sends from the app's own dedicated Gmail account. Secrets: `GMAIL_ADDRESS_APPAREL`, `GMAIL_APP_PASSWORD_APPAREL`. Don't connect any other mail account.
+  - `low-stock-alert`: emails every active admin when a stock change drops an item to its reorder point, or drops its rack there while overflow has more (a refill alert). Every email also lists everything else low ("Also low stock", from `apparel.low_stock_items()`), and items still low a week after their last email get a weekly reminder, queued at 7 am Pacific on weekdays by the pg_cron job `apparel-low-stock-reminders` (since 2026-12-04). Database triggers and that job call it through pg_net, and it sends from the app's own dedicated Gmail account. Secrets: `GMAIL_ADDRESS_APPAREL`, `GMAIL_APP_PASSWORD_APPAREL`. Don't connect any other mail account.
 
 ## Data model (`apparel` schema)
 

@@ -19,7 +19,28 @@ export type Alert = {
   kind?: "low" | "refill";
   /** How many of on_hand are boxed in overflow. */
   overflow?: number;
+  /** A weekly reminder about an item that is still low, rather than a new drop. */
+  reminder?: boolean;
+  /** When an email about this item last went out (any earlier alert), if ever. */
+  last_emailed?: string | null;
 };
+
+/** An item that is Low or needs a Refill right now, as apparel.low_stock_items() returns it. */
+export type LowItem = {
+  item_id: string;
+  name: string;
+  size: string | null;
+  sku: string;
+  on_hand: number;
+  reorder_threshold: number;
+  overflow?: number;
+  is_test: boolean;
+  kind?: "low" | "refill";
+  last_emailed?: string | null;
+};
+
+/** What a line about an item needs: an alert, or one of the items listed under "Also low stock". */
+type Line = Pick<Alert, "name" | "size" | "sku" | "on_hand" | "reorder_threshold" | "kind" | "overflow" | "last_emailed">;
 
 /** An app user, as apparel.admin_list_users() returns it. */
 export type AppUser = {
@@ -42,15 +63,23 @@ export const TEST_NOTE = "This is a test alert from test mode, for a test item. 
  * admin. Test items: one email per person who made the change, to them only.
  * Real alerts with no admin to send to fail (and are retried later); test
  * alerts with nobody to send to are skipped.
+ *
+ * lowNow is everything Low or needing a Refill right now: each email lists the
+ * ones it isn't already about under "Also low stock" (real items in real
+ * emails, test items in test emails).
  */
-export function planEmails(alerts: Alert[], users: AppUser[], appUrl: string): Plan {
+export function planEmails(alerts: Alert[], users: AppUser[], appUrl: string, lowNow: LowItem[] = []): Plan {
   const plan: Plan = { emails: [], skipped: [], failed: [] };
+  const alsoFor = (list: Alert[], isTest: boolean) => {
+    const inEmail = new Set(list.map((a) => a.item_id));
+    return lowNow.filter((l) => !!l.is_test === isTest && !inEmail.has(l.item_id));
+  };
 
   const real = alerts.filter((a) => !a.is_test);
   if (real.length) {
     const ids = real.map((a) => a.id);
     const to = adminAddresses(users);
-    if (to.length) plan.emails.push({ ids, to, ...buildMessage(real, appUrl, false) });
+    if (to.length) plan.emails.push({ ids, to, ...buildMessage(real, appUrl, false, alsoFor(real, false)) });
     else plan.failed.push({ ids, reason: "There are no active admins with an email address to send it to." });
   }
 
@@ -65,7 +94,7 @@ export function planEmails(alerts: Alert[], users: AppUser[], appUrl: string): P
   for (const [userId, list] of testByPerson) {
     const ids = list.map((a) => a.id);
     const email = userId ? (users.find((u) => u.user_id === userId && u.active)?.email ?? "").trim() : "";
-    if (email) plan.emails.push({ ids, to: [email], ...buildMessage(list, appUrl, true) });
+    if (email) plan.emails.push({ ids, to: [email], ...buildMessage(list, appUrl, true, alsoFor(list, true)) });
     else {
       plan.skipped.push({
         ids,
@@ -91,10 +120,10 @@ export function adminAddresses(users: AppUser[]): string[] {
   return out;
 }
 
-/** Subject, plain text and HTML for one email about these alerts. */
-export function buildMessage(alerts: Alert[], appUrl: string, isTest: boolean): Message {
+/** Subject, plain text and HTML for one email about these alerts, with anything else low listed after them. */
+export function buildMessage(alerts: Alert[], appUrl: string, isTest: boolean, also: LowItem[] = []): Message {
   const items = latestPerItem(alerts);
-  return { subject: subjectFor(items, isTest), text: textBody(items, appUrl, isTest), html: htmlBody(items, appUrl, isTest) };
+  return { subject: subjectFor(items, isTest), text: textBody(items, appUrl, isTest, also), html: htmlBody(items, appUrl, isTest, also) };
 }
 
 /** One line per item, in the order given. An item queued twice (a retry plus a new drop) shows its latest numbers. */
@@ -107,14 +136,40 @@ export function latestPerItem(alerts: Alert[]): Alert[] {
   return [...byItem.values()];
 }
 
-const itemName = (a: Alert) => (a.size ? `${a.name} ${a.size}` : a.name);
-const overflowOf = (a: Alert) => a.overflow ?? 0;
-const isRefill = (a: Alert) => a.kind === "refill";
-const rackOf = (a: Alert) => a.on_hand - overflowOf(a);
+const itemName = (a: Line) => (a.size ? `${a.name} ${a.size}` : a.name);
+const overflowOf = (a: Line) => a.overflow ?? 0;
+const isRefill = (a: Line) => a.kind === "refill";
+const rackOf = (a: Line) => a.on_hand - overflowOf(a);
 const count = (n: number, word: string) => `${n} ${n === 1 ? word : word + "s"}`;
+const isReminder = (a: Alert) => !!a.reminder;
+
+/** "Nov 25", in Pacific time, where the app is used. */
+export function day(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
+}
 
 export function subjectFor(items: Alert[], isTest: boolean): string {
   const prefix = isTest ? "[TEST] " : "";
+  const fresh = items.filter((a) => !isReminder(a));
+  const reminders = items.length - fresh.length;
+  if (!fresh.length) return prefix + reminderSubject(items);
+  const subject = newSubject(fresh, prefix);
+  return reminders ? `${subject} (plus ${count(reminders, "reminder")})` : subject;
+}
+
+function reminderSubject(items: Alert[]): string {
+  const refill = items.filter(isRefill).length;
+  if (items.length === 1) {
+    const a = items[0];
+    return refill
+      ? `Reminder: refill ${itemName(a)} from overflow – ${rackOf(a)} on the rack`
+      : `Reminder: ${itemName(a)} still low – ${a.on_hand} left (reorder at ${a.reorder_threshold})`;
+  }
+  if (refill === items.length) return `Reminder: ${items.length} items still to refill from overflow`;
+  return `Reminder: ${items.length} items still low${refill ? " or to refill" : ""}`;
+}
+
+function newSubject(items: Alert[], prefix: string): string {
   const refill = items.filter(isRefill).length;
   const low = items.length - refill;
   if (items.length === 1) {
@@ -138,30 +193,39 @@ function refillIntro(count: number): string {
     : "These items are low on the rack, with more in overflow to bring over:";
 }
 
+function reminderIntro(count: number): string {
+  return count === 1
+    ? "Reminder: this item is still low, a week or more after the last email about it:"
+    : "Reminder: these items are still low, a week or more after the last email about them:";
+}
+
+const ALSO_INTRO = "Also low stock right now:";
+
 function footer(isTest: boolean): string {
   return isTest
     ? "Sent automatically by the Rexius Apparel app from test mode. Replies to this address aren't read."
     : "Sent automatically by the Rexius Apparel app to its admins. Replies to this address aren't read.";
 }
 
-export function textBody(items: Alert[], appUrl: string, isTest: boolean): string {
-  const low = items.filter((a) => !isRefill(a));
-  const refill = items.filter(isRefill);
+const lowLine = (a: Line) => {
+  const boxed = overflowOf(a) > 0 ? ` (${overflowOf(a)} of them in overflow)` : "";
+  return `- ${itemName(a)} (${a.sku}): ${a.on_hand} on hand${boxed}, reorder at ${a.reorder_threshold}`;
+};
+const refillLine = (a: Line) => `- ${itemName(a)} (${a.sku}): ${rackOf(a)} on the rack, ${overflowOf(a)} in overflow, refill at ${a.reorder_threshold}`;
+/** A line in the reminder and "Also low stock" lists, which mix both kinds and say when it was last emailed. */
+const statusLine = (a: Line) => (isRefill(a) ? refillLine(a) : lowLine(a)) + (a.last_emailed ? `; last emailed ${day(a.last_emailed)}` : "");
+
+export function textBody(items: Alert[], appUrl: string, isTest: boolean, also: LowItem[] = []): string {
+  const fresh = items.filter((a) => !isReminder(a));
+  const low = fresh.filter((a) => !isRefill(a));
+  const refill = fresh.filter(isRefill);
+  const reminders = items.filter(isReminder);
   const lines: string[] = [];
   if (isTest) lines.push(TEST_NOTE, "");
-  if (low.length) {
-    lines.push(intro(low.length), "");
-    for (const a of low) {
-      const boxed = overflowOf(a) > 0 ? ` (${overflowOf(a)} of them in overflow)` : "";
-      lines.push(`- ${itemName(a)} (${a.sku}): ${a.on_hand} on hand${boxed}, reorder at ${a.reorder_threshold}`);
-    }
-    lines.push("");
-  }
-  if (refill.length) {
-    lines.push(refillIntro(refill.length), "");
-    for (const a of refill) lines.push(`- ${itemName(a)} (${a.sku}): ${rackOf(a)} on the rack, ${overflowOf(a)} in overflow, refill at ${a.reorder_threshold}`);
-    lines.push("");
-  }
+  if (low.length) lines.push(intro(low.length), "", ...low.map(lowLine), "");
+  if (refill.length) lines.push(refillIntro(refill.length), "", ...refill.map(refillLine), "");
+  if (reminders.length) lines.push(reminderIntro(reminders.length), "", ...reminders.map(statusLine), "");
+  if (also.length) lines.push(ALSO_INTRO, "", ...also.map(statusLine), "");
   lines.push(`Open the app: ${appUrl}`, "", footer(isTest));
   return lines.join("\n");
 }
@@ -172,7 +236,7 @@ export function esc(s: string): string {
 }
 
 // Inline styles only, and plain tables, so it looks the same in Outlook and Gmail.
-export function htmlBody(items: Alert[], appUrl: string, isTest: boolean): string {
+export function htmlBody(items: Alert[], appUrl: string, isTest: boolean, also: LowItem[] = []): string {
   const th = "padding:6px 14px 6px 0;border-bottom:2px solid #4E4E50;font-weight:bold;";
   const td = "padding:6px 14px 6px 0;border-bottom:1px solid #CCD3CD;";
   const head = (label: string, align: string) => `<th align="${align}" style="${th}text-align:${align};">${label}</th>`;
@@ -183,29 +247,47 @@ export function htmlBody(items: Alert[], appUrl: string, isTest: boolean): strin
 <tr>${heads}</tr>
 ${rows}
 </table>`;
-  const item = (a: Alert) => `${cell(a.name, "left")}${cell(a.size ?? "", "left")}${cell(a.sku, "left")}`;
+  const item = (a: Line) => `${cell(a.name, "left")}${cell(a.size ?? "", "left")}${cell(a.sku, "left")}`;
   const itemHeads = `${head("Item", "left")}${head("Size", "left")}${head("SKU", "left")}`;
   const sections: string[] = [];
+  const para = (text: string) => `<p style="margin:${sections.length ? "20px" : "0"} 0 12px;">${esc(text)}</p>`;
+  const fresh = items.filter((a) => !isReminder(a));
 
-  const low = items.filter((a) => !isRefill(a));
+  const low = fresh.filter((a) => !isRefill(a));
   if (low.length) {
     // The overflow column only shows when one of these items has some boxed up.
     const boxed = low.some((a) => overflowOf(a) > 0);
     const rows = low
       .map((a) => `<tr>${item(a)}${cell(String(a.on_hand), "right", true)}${boxed ? cell(String(overflowOf(a)), "right") : ""}${cell(String(a.reorder_threshold), "right")}</tr>`)
       .join("\n");
-    sections.push(`<p style="margin:0 0 12px;">${esc(intro(low.length))}</p>
+    sections.push(`${para(intro(low.length))}
 ${table(`${itemHeads}${head("On hand", "right")}${boxed ? head("Of those, in overflow", "right") : ""}${head("Reorder at", "right")}`, rows)}`);
   }
 
-  const refill = items.filter(isRefill);
+  const refill = fresh.filter(isRefill);
   if (refill.length) {
     const rows = refill
       .map((a) => `<tr>${item(a)}${cell(String(rackOf(a)), "right", true)}${cell(String(overflowOf(a)), "right")}${cell(String(a.reorder_threshold), "right")}</tr>`)
       .join("\n");
-    sections.push(`<p style="margin:${low.length ? "20px" : "0"} 0 12px;">${esc(refillIntro(refill.length))}</p>
+    sections.push(`${para(refillIntro(refill.length))}
 ${table(`${itemHeads}${head("On the rack", "right")}${head("In overflow", "right")}${head("Refill at", "right")}`, rows)}`);
   }
+
+  // Reminders and "Also low stock" mix both kinds: a Note column says which need a refill, and the
+  // Last emailed column shows when there's a date to show.
+  const statusTable = (list: Line[]) => {
+    const note = (a: Line) =>
+      isRefill(a) ? `${rackOf(a)} on the rack, ${overflowOf(a)} in overflow: refill` : overflowOf(a) > 0 ? `${overflowOf(a)} of them in overflow` : "";
+    const notes = list.some((a) => note(a));
+    const dates = list.some((a) => a.last_emailed);
+    const rows = list
+      .map((a) => `<tr>${item(a)}${cell(String(a.on_hand), "right", true)}${cell(String(a.reorder_threshold), "right")}${notes ? cell(note(a), "left") : ""}${dates ? cell(a.last_emailed ? day(a.last_emailed) : "", "left") : ""}</tr>`)
+      .join("\n");
+    return table(`${itemHeads}${head("On hand", "right")}${head("Reorder at", "right")}${notes ? head("Note", "left") : ""}${dates ? head("Last emailed", "left") : ""}`, rows);
+  };
+  const reminders = items.filter(isReminder);
+  if (reminders.length) sections.push(`${para(reminderIntro(reminders.length))}\n${statusTable(reminders)}`);
+  if (also.length) sections.push(`${para(ALSO_INTRO)}\n${statusTable(also)}`);
 
   return `<!doctype html>
 <html><body style="margin:0;padding:16px;background:#FFFFFF;color:#2A2D2C;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.4;">

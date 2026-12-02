@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { adminAddresses, buildMessage, esc, latestPerItem, planEmails, TEST_NOTE, type Alert, type AppUser } from "./message.ts";
+import { adminAddresses, buildMessage, day, esc, latestPerItem, planEmails, TEST_NOTE, type Alert, type AppUser, type LowItem } from "./message.ts";
 
 const APP = "https://rexiusfleet.github.io/rexius-apparel/";
 const alert = (o: Partial<Alert>): Alert => ({
@@ -112,5 +112,44 @@ assert.equal(msg.subject, "Low stock: High-Vis T-Shirt - Short Sleeve L – 4 le
 assert.ok(msg.text.includes("): 4 on hand (3 of them in overflow), reorder at 5"));
 assert.ok(msg.html.includes(">Of those, in overflow</th>"));
 assert.ok(!buildMessage([alert({})], APP, false).html.includes("overflow"));
+
+// Reminders: their own subject and section, saying when the item was last emailed (in Pacific time).
+assert.equal(day("2026-11-25T03:00:00Z"), "Nov 24");
+const rem = alert({ id: 40, on_hand: 3, reminder: true, last_emailed: "2026-11-25T16:00:00Z" });
+msg = buildMessage([rem], APP, false);
+assert.equal(msg.subject, "Reminder: High-Vis T-Shirt - Short Sleeve L still low – 3 left (reorder at 5)");
+assert.ok(msg.text.startsWith("Reminder: this item is still low, a week or more after the last email about it:\n\n- High-Vis T-Shirt - Short Sleeve L (HV-SS-L): 3 on hand, reorder at 5; last emailed Nov 25\n\nOpen the app: "));
+assert.ok(msg.html.includes(">Last emailed</th>") && msg.html.includes(">Nov 25</td>") && !msg.html.includes(">Note</th>"));
+const remRefill = alert({ id: 41, item_id: "item-2", size: "XL", sku: "HV-SS-XL", on_hand: 20, overflow: 16, kind: "refill", reminder: true });
+assert.equal(buildMessage([remRefill], APP, true).subject, "[TEST] Reminder: refill High-Vis T-Shirt - Short Sleeve XL from overflow – 4 on the rack");
+assert.equal(buildMessage([rem, remRefill], APP, false).subject, "Reminder: 2 items still low or to refill");
+msg = buildMessage([rem, remRefill], APP, false);
+assert.ok(msg.text.includes("- High-Vis T-Shirt - Short Sleeve XL (HV-SS-XL): 4 on the rack, 16 in overflow, refill at 5\n"));
+assert.ok(msg.html.includes(">4 on the rack, 16 in overflow: refill</td>"));
+// A new drop and a reminder in one email: the drop leads, the reminder follows.
+msg = buildMessage([alert({ id: 42, item_id: "item-3", sku: "HV-X" }), rem], APP, false);
+assert.equal(msg.subject, "Low stock: High-Vis T-Shirt - Short Sleeve L – 4 left (reorder at 5) (plus 1 reminder)");
+assert.ok(msg.text.indexOf("This item is now at or below") < msg.text.indexOf("Reminder: this item"));
+assert.equal(msg.html.match(/<table/g)?.length, 2);
+
+// Also low stock: every email lists what else is low, real items in real emails and test items in test ones,
+// leaving out the items the email is already about.
+const low = (o: Partial<LowItem>): LowItem => ({ item_id: "item-9", name: "Beanie – Grey", size: "OS", sku: "BN-GREY-OS", on_hand: 1, reorder_threshold: 2, overflow: 0, is_test: false, kind: "low", last_emailed: null, ...o });
+const lowNow = [
+  low({}),
+  low({ item_id: "item-1" }),   // the item the alert is about
+  low({ item_id: "item-8", name: "Vest", size: "L", sku: "V-L", on_hand: 9, overflow: 8, kind: "refill", last_emailed: "2026-11-20T18:00:00Z" }),
+  low({ item_id: "t-s", name: "Test Product", size: "S", sku: "TEST-S", is_test: true }),
+];
+plan = planEmails([alert({ id: 50 }), alert({ id: 51, item_id: "t-m", sku: "TEST-M", is_test: true, triggered_by: "u-andy" })], users, APP, lowNow);
+const [realEmail, testEmail] = plan.emails;
+assert.ok(realEmail.text.includes("\n\nAlso low stock right now:\n\n- Beanie – Grey OS (BN-GREY-OS): 1 on hand, reorder at 2\n- Vest L (V-L): 1 on the rack, 8 in overflow, refill at 2; last emailed Nov 20\n\nOpen the app: "));
+assert.ok(!realEmail.text.includes("TEST-S"));
+assert.equal(realEmail.text.match(/HV-SS-L/g)?.length, 1, "not listed again under Also low stock");
+assert.equal(realEmail.subject, "Low stock: High-Vis T-Shirt - Short Sleeve L – 4 left (reorder at 5)", "the subject is only about the alert");
+assert.ok(realEmail.html.includes(">Also low stock right now:</p>") && realEmail.html.includes(">Note</th>") && realEmail.html.includes(">Last emailed</th>"));
+assert.ok(testEmail.text.includes("Also low stock right now:\n\n- Test Product S (TEST-S): 1 on hand, reorder at 2\n"));
+assert.ok(!testEmail.text.includes("BN-GREY-OS"));
+assert.ok(!buildMessage([alert({})], APP, false).text.includes("Also low"), "nothing else low: no section");
 
 console.log("message tests passed");
