@@ -30,6 +30,7 @@ This repository is public, and GitHub Pages serves every file in it. Never commi
 - **`invoices`:** every vendor document, not just invoices. `doc_type` is `packing_slip`, `invoice` or `other`.
   - A packing slip adds stock and never changes cost (`apparel.receive_packing_slip`). Since 2026-12-02 the database refuses a document already used, and a repeat vendor and order number unless the page sends `allow_repeat_order` after *Receive it again?*. Vendors compare with `apparel.norm_vendor`, a third copy of `normVendor` that a SQL test checks against `spread.ts`.
   - An invoice adds no stock. It sets item cost to garment price plus logo charges (`apparel.apply_invoice_costs`), logged in `cost_updates`. Since 2026-12-02 it leaves a cost alone when another invoice with a later date set it, and the review says so first.
+  - Vendor line matches are saved through `apparel.record_vendor_matches`, which counts each confirmed document's use in `vendor_aliases.uses` (since 2026-12-02).
   - Set-up fees are never in item cost. They sit in `invoices.setup_fees` and are charged to the department with code `10` in the report.
 - **`coding_reports`:** one per invoice, for accounting. Check outs not yet on a report fill the invoice total, oldest first. The rest is Stock Up, or carries to the next invoice. `transactions.report_id` marks which report a check out is on. All of it runs in `apparel.coding_report()`.
 - **Other tables:** `departments`, `cost_updates`, `vendor_aliases`, `overflow_moves` and `low_stock_alerts` (the email queue and history).

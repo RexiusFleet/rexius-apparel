@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202191318">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202192150">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -481,7 +481,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         <div class="row">
           <div class="field"><label for="aiFile">Scan, photo or PDF</label><input id="aiFile" type="file" accept="application/pdf,image/*"></div>
           <div class="field"><label for="aiVendor">Vendor (optional)</label><input id="aiVendor" list="vendorList" placeholder="Read from the paper if blank" autocomplete="off"><datalist id="vendorList"></datalist></div>
-          <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><button class="btn primary" id="aiReadBtn">Read packing slip</button></div>
+          <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><button class="btn primary" id="aiReadBtn">Read file</button></div>
         </div>
         <div id="aiStatus" class="hint" style="display:none;margin-bottom:12px"></div>
         <div id="aiReview" style="display:none"></div>
@@ -1214,9 +1214,6 @@ function renderVendorList() {
   $("vendorList").innerHTML = names.map((n) => `<option value="${esc(n)}">`).join("");
 }
 const aiType = () => document.querySelector('input[name="aiType"]:checked')?.value || "packing_slip";
-document.querySelectorAll('input[name="aiType"]').forEach((r) => r.addEventListener("change", () => {
-  $("aiReadBtn").textContent = aiType() === "invoice" ? "Read invoice" : "Read packing slip";
-}));
 /* ---- Finding the page in a photo and squaring it up ----
    The paper is assumed to be lighter than what it lies on. A small grey copy of the photo is split into
    light and dark (Otsu), the largest light patch is taken as the page, and its outline is reduced to four
@@ -1615,14 +1612,16 @@ function syncAiHeader() {
   if ($("aiHTotal")) a.header.total = $("aiHTotal").value;
   if ($("aiHSetup")) a.header.setup_fees = $("aiHSetup").value;
 }
+// Saves the lines ticked Remember and counts a use of every Known match left as it was (apparel.record_vendor_matches),
+// so a match's Used count is the number of confirmed documents that used it.
 async function saveMatches(lines, vendor) {
-  const rows = lines.filter((l) => l.remember && l.item_id).map((l) => ({
+  const rows = lines.filter((l) => l.item_id && (l.remember || l.match === "alias")).map((l) => ({
     vendor, vendor_key: normVendor(vendor), vendor_sku: l.vendor_sku || null, description: l.description || null, color: l.color || null, size: l.size || null, design: l.design || null,
-    alias_key: aliasKey(l.vendor_sku, l.description, l.color, l.size, l.design), item_id: l.item_id, created_by: S.session.user.id, updated_at: new Date().toISOString()
+    alias_key: aliasKey(l.vendor_sku, l.description, l.color, l.size, l.design), item_id: l.item_id
   })).filter((r) => r.alias_key && r.vendor_key);
   const seen = new Set(); const uniq = rows.filter((r) => !seen.has(r.alias_key) && seen.add(r.alias_key));
   if (!uniq.length) return;
-  const { error } = await sb.from("vendor_aliases").upsert(uniq, { onConflict: "vendor_key,alias_key" });
+  const { error } = await sb.rpc("record_vendor_matches", { p_rows: uniq });
   if (error) console.warn("Couldn't save vendor matches", error);
 }
 const whenDone = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";

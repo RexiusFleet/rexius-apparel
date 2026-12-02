@@ -240,6 +240,27 @@ test("an older invoice read after a newer one leaves the newer cost alone", asyn
   assert.equal(await apply(await doc(), "2026-12-15", 18), 1, "only the Dec 5 one is left, and this is newer"); assert.equal(await cost(), 18);
 });
 
+test("a vendor match's Used count goes up once per document, and starts over when it points at another item", async () => {
+  const { s, item, admin, pat } = await setup();
+  const other = (await s.one("insert into apparel.items (sku, name, size, unit_cost) values ('VEST-XL', 'Vest', 'XL', 10) returning id")).id;
+  const row = (item_id, extra = {}) => ({ vendor: "Acme, Inc.", vendor_key: "acme", alias_key: "2400 | safety green | l", vendor_sku: "2400_L", description: "Vest L", color: "Safety Green", size: "L", design: "", item_id, ...extra });
+  const save = async (rows) => (await s.one("select apparel.record_vendor_matches($1) n", [rows])).n;
+  const match = () => s.one("select item_id, uses, design from apparel.vendor_aliases where vendor_key = 'acme' and alias_key = '2400 | safety green | l'");
+  await s.login(admin);
+
+  assert.equal(await save([row(item)]), 1); assert.equal((await match()).uses, 1, "new");
+  assert.equal((await match()).design, null, "blank text is saved as empty");
+  await save([row(item)]); await save([row(item)]); assert.equal((await match()).uses, 3, "used on two more documents");
+  await save([row(item), row(item)]); assert.equal((await match()).uses, 4, "the same line twice on one document counts once");
+  await save([row(other)]); assert.deepEqual(await match(), { item_id: other, uses: 1, design: null }, "corrected to another item: starts over");
+  assert.equal((await s.one("select count(*) n from apparel.vendor_aliases")).n, 1, "still one match");
+  assert.equal(await save([]), 0, "nothing to save");
+
+  assert.match(await s.fails(() => save([row(item, { alias_key: "" })])), /needs a vendor, a vendor line and an item/);
+  await s.as(pat, async () => assert.match(await s.fails(() => save([row(item)])), /Only admins/));
+  assert.equal((await match()).uses, 1, "refused saves change nothing");
+});
+
 /* ---------------- Low-stock alerts ---------------- */
 
 test("an alert is queued once, when stock crosses the reorder point", async () => {
@@ -391,7 +412,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
