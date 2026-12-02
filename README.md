@@ -316,6 +316,8 @@ Setup, once, in this order:
 
 The emails cost nothing: Gmail is free and the function's few calls a day are well inside the Supabase plan. Changing the Gmail account's password, or turning off its 2-Step Verification, cancels the app password. The emails then stop (the rows show *failed*) until you create a new app password and set it again with `supabase secrets set GMAIL_APP_PASSWORD_APPAREL="..."`; no redeploy is needed. To link the emails to a different address than the live app, set the optional `APPAREL_APP_URL` secret.
 
+**Checking on them in the app.** Admins see an orange **Low-stock emails aren't going out** note at the top of the Inventory tab when the latest real alert failed (or sat queued for half an hour without being sent). The note says since when and gives Gmail's reason, and when that reason is a rejected login it says the app password needs replacing. It goes away as soon as an email goes out again. The **Low-stock emails** button at the top of Inventory lists the newest 30 alerts (test ones in test mode): when, which item, whether it was a new Low, a Refill or a Reminder, and whether it was sent and to whom, or why not. It reads `apparel.low_stock_alerts`, which admins could already read, so it needed no SQL.
+
 If an email doesn't arrive:
 
 - Supabase dashboard → **Edge Functions → low-stock-alert → Logs** shows each call and any Gmail error.

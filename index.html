@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202220604">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202223649">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -521,13 +521,14 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 
     <!-- ---------- INVENTORY ---------- -->
     <section class="view" id="view-inventory">
-      <div class="view-head"><h2>Inventory</h2><div class="btn-row" style="margin:0"><button class="btn small admin-only" id="invScanBtn">Scan to adjust</button><button class="btn small" id="refreshInvBtn">Refresh</button></div></div>
+      <div class="view-head"><h2>Inventory</h2><div class="btn-row" style="margin:0"><button class="btn small admin-only" id="invScanBtn">Scan to adjust</button><button class="btn small admin-only" id="emailLogBtn">Low-stock emails</button><button class="btn small" id="refreshInvBtn">Refresh</button></div></div>
       <div class="panel admin-only" id="invScanArea" style="display:none">
         <div id="invReader"></div>
         <div class="scan-hint">Point the camera at an item's label to adjust its count.</div>
         <button class="btn block" id="invScanStopBtn">Done scanning</button>
       </div>
       <div class="subnav" id="invSideNav" style="display:none"><button data-side="main" class="active">Main inventory</button><button data-side="side">Side inventory<span class="badge" id="sideBadge" style="display:none"></span></button></div>
+      <div class="callout admin-only" id="emailWarn" style="display:none"></div>
       <div class="stats admin-only" id="invStats"></div>
       <div class="panel quiet">
         <div class="row">
@@ -860,7 +861,7 @@ async function showView(name) {
   if (name !== "inventory") await stopInvScanner();
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
-  if (name === "inventory") { await refreshInventory(); loadActivity(); }
+  if (name === "inventory") { await refreshInventory(); loadActivity(); loadEmailStatus(); }
   if (name === "checkout" && S.me) refreshInventory();   // fresh counts and prices for the cart
   if (name === "reports") { populateReportDepts(); if (!$("repFrom").value) setRange("month"); }
   if (name === "admin" && isAdmin()) { renderAdminItems(); renderDepts(); renderLabelPicker(); loadUsers(); loadInvoices(); loadAliases(); }
@@ -2086,7 +2087,7 @@ function downloadCodingCsv(d) {
 /* =========================================================
    INVENTORY
    ========================================================= */
-$("refreshInvBtn").addEventListener("click", async () => { await refreshInventory(); loadActivity(); toast("Inventory refreshed"); });
+$("refreshInvBtn").addEventListener("click", async () => { await refreshInventory(); loadActivity(); loadEmailStatus(); toast("Inventory refreshed"); });
 ["invSearch", "invCat", "invOnly"].forEach((id) => $(id).addEventListener("input", renderInventory));
 $("invSideNav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.invSide = b.dataset.side === "side"; renderInventory(); });
 // Side inventory: items kept off the main list (ordered as needed, one-offs). Null side means the side inventory SQL hasn't run: main.
@@ -2280,6 +2281,54 @@ async function loadOverflowHistory(id) {
   if (!S.users.length) await loadUserNames();
   el.innerHTML = `<strong>Recent moves</strong>` + data.map((m) => `<div>${fmtWhen(m.created_at)} · ${Math.abs(m.qty)} ${m.qty > 0 ? "to overflow" : "back to the rack"}${m.note ? ` · ${esc(m.note)}` : userName(m.moved_by) ? ` · ${esc(userName(m.moved_by))}` : ""}</div>`).join("");
 }
+
+/* Low-stock emails: a warning when they stop going out, and the list of recent ones (README, Low-stock emails). */
+const ALERT_COLS = "id, created_at, status, attempts, error, sent_to, kind, reminder, is_test, on_hand, item:items(name, color, size, sku)";
+const STUCK_MS = 30 * 60 * 1000;   // queued this long and not sent: the email function was never reached
+// Given real alerts newest first: null when the latest one that should be done by now went out, else what's wrong and since when.
+function emailTrouble(alerts, now = Date.now()) {
+  let trouble = null;
+  for (const a of alerts) {
+    if (a.status === "sent") break;
+    const inFlight = (a.status === "pending" || a.status === "sending") && now - Date.parse(a.created_at) < STUCK_MS;
+    if (inFlight || a.status === "skipped") continue;   // still on its way, or nobody to send a test alert to
+    const why = a.status === "failed" ? (a.error || "No reason was recorded.") : "It was queued but never sent: the email function may not be deployed or could not be reached.";
+    trouble = { since: a.created_at, why: trouble ? trouble.why : why, count: (trouble ? trouble.count : 0) + 1 };   // keep the newest reason, the oldest date
+  }
+  return trouble;
+}
+async function loadEmailStatus() {
+  const el = $("emailWarn");
+  if (!isAdmin()) { el.style.display = "none"; return; }
+  const { data, error } = await sb.from("low_stock_alerts").select(ALERT_COLS).eq("is_test", false).order("id", { ascending: false }).limit(20);
+  if (error) { el.style.display = "none"; console.error("Couldn't check the low-stock emails", error); return; }
+  const t = emailTrouble(data);
+  if (!t) { el.style.display = "none"; return; }
+  const gmail = /username and password not accepted|535|invalid login|application-specific password/i.test(t.why)
+    ? `<div>This usually means the Gmail app password was changed or cancelled. Make a new one and set it again (README, Low-stock emails).</div>` : "";
+  el.innerHTML = `<strong>Low-stock emails aren't going out.</strong> ${t.count === 1 ? "The last one" : `The last ${t.count}, since ${esc(fmtWhen(t.since))},`} didn't send, so admins aren't hearing about low stock.
+    <div class="meta">${esc(t.why)}</div>${gmail}<button class="btn small" type="button" id="emailWarnBtn">See recent emails</button>`;
+  el.style.display = "";
+  $("emailWarnBtn").addEventListener("click", openEmailLog);
+}
+async function openEmailLog() {
+  openModal(`<h2>Low-stock emails</h2><p class="hint">The newest 30${S.testMode ? " test" : ""} alerts and what happened to each. A failed one is tried again with the next email, for up to a day.</p><div id="emailLogBody" class="hint">Loading…</div><div class="btn-row"><button class="btn" onclick="closeModal()">Close</button></div>`);
+  $("modal").classList.add("wide");
+  const { data, error } = await sb.from("low_stock_alerts").select(ALERT_COLS).eq("is_test", S.testMode).order("id", { ascending: false }).limit(30);
+  const body = $("emailLogBody"); if (!body) return;   // closed while loading
+  if (error) { body.textContent = "Couldn't load them: " + error.message; return; }
+  if (!data.length) { body.textContent = "No low-stock emails yet."; return; }
+  const what = (a) => { const k = a.kind === "refill" ? "Refill" : "Low"; return a.reminder ? `Reminder (${k.toLowerCase()})` : k; };
+  const result = (a) => {
+    if (a.status === "sent") return `Sent to ${esc(a.sent_to || "")}`;
+    if (a.status === "failed") return `<span style="color:var(--orange);font-weight:600">Failed</span>${a.attempts < 5 && Date.now() - Date.parse(a.created_at) < 864e5 ? " (will try again)" : ""}: ${esc(a.error || "")}`;
+    if (a.status === "skipped") return `Not sent: ${esc(a.error || "")}`;
+    return Date.now() - Date.parse(a.created_at) < STUCK_MS ? "On its way" : `<span style="color:var(--orange);font-weight:600">Never sent</span>`;
+  };
+  body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>When</th><th>Item</th><th>What</th><th class="num">On hand</th><th>Result</th></tr></thead><tbody>${data.map((a) =>
+    `<tr><td>${esc(fmtWhen(a.created_at))}</td><td>${esc(a.item ? itemLabel(a.item) : "")}</td><td>${what(a)}</td><td class="num">${a.on_hand}</td><td>${result(a)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+$("emailLogBtn").addEventListener("click", openEmailLog);
 
 async function loadActivity() {
   if (!isAdmin()) return;   // checkout users don't see recent activity
