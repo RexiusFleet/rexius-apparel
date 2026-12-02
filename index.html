@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202203551">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202204233">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -377,6 +377,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 .coding-report .rep-head { margin: 0 0 12px; }
 .coding-report .rep-note { margin: 10px 0; color: var(--mute); font-size: 14px; }
 .coding-report .rep-part { color: var(--mute); font-size: 13px; }
+#reportOut .rep-waiting { color: var(--mute); }
 .coding-report .rep-sum td { border-top: 1.5px solid var(--line-strong); border-bottom: 0; }
 
 @media print {
@@ -2287,7 +2288,8 @@ const enteredBy = (t) => t.entered_by && t.entered_by !== t.performed_by ? `<div
 // Admins fix a check out after the fact: who it's for, its department and notes. Quantity isn't
 // changed here (undo it and check out again), and one on a saved coding report is left alone.
 // A check out on any saved coding report, even only part of it, is locked until that report is deleted.
-const isCoded = (t) => (t.coded?.[0]?.count || 0) > 0;
+// `coded` is either [{ count }] (Recent activity) or the report lines themselves (Reports).
+const isCoded = (t) => (t.coded || []).some((c) => c.count == null || c.count > 0);
 function openEditCheckout(t, after) {
   if (!t) return;
   if (isCoded(t)) return toast("This check out is on a saved invoice coding report. Delete that report first (Admin, Documents, Report).", true);
@@ -2347,13 +2349,25 @@ async function fetchAll(makeQuery) {
     rows.push(...data);
   }
 }
+// Which invoices' coding reports a check out is on, and how much each charged ("1001", or "1001 ($240.00) + 1002 ($60.00)"),
+// and what is still waiting for the next invoice. Coding reports go by invoice, not by date, so this is what ties the two reports.
+function checkoutInvoices(t) {
+  const whole = Math.round(-t.qty_change * Number(t.unit_cost || 0) * 100) / 100;
+  const parts = (t.coded || []).map((c) => ({ amount: Number(c.amount), at: c.report?.created_at || "",
+    label: c.report?.invoice?.invoice_no || `${c.report?.invoice?.vendor || "Invoice"} (no number)` })).sort((a, b) => a.at.localeCompare(b.at));
+  const charged = Math.round(parts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+  const waiting = Math.max(Math.round((whole - charged) * 100) / 100, 0);
+  const on = parts.length === 1 && !waiting ? parts[0].label : parts.map((p) => `${p.label} (${money(p.amount)})`).join(" + ");
+  const text = !parts.length ? "Not on an invoice yet" : on + (waiting ? ` + ${money(waiting)} not on an invoice yet` : "");
+  return { charged, waiting: parts.length ? waiting : whole, text, none: !parts.length };
+}
 async function runReport() {
   const from = $("repFrom").value, to = $("repTo").value;
   if (!from || !to) return toast("Choose both dates.", true);
   const start = new Date(from + "T00:00:00"), end = new Date(to + "T00:00:00"); end.setDate(end.getDate() + 1);
   const deptFilter = $("repDept").value;
   const txQuery = () => {
-    let q = sb.from("transactions").select("id, qty_change, unit_cost, notes, created_at, performed_by, entered_by, coded:coding_report_lines(count), item:items(name,color,size,sku,category), department:departments(id,name,code)")
+    let q = sb.from("transactions").select("id, qty_change, unit_cost, notes, created_at, performed_by, entered_by, coded:coding_report_lines(amount, report:coding_reports(created_at, invoice:invoices(vendor, invoice_no))), item:items(name,color,size,sku,category), department:departments(id,name,code)")
       .eq("type", "checkout").gte("created_at", start.toISOString()).lt("created_at", end.toISOString()).order("created_at").order("id");
     if (deptFilter) q = q.eq("department_id", deptFilter);
     return scopeToMode(q);
@@ -2382,14 +2396,16 @@ async function runReport() {
   const grand = Object.values(groups).reduce((a, g) => a + g.total, 0);
   const gunits = Object.values(groups).reduce((a, g) => a + g.units, 0);
   const feeTotal = fees.reduce((a, f) => a + Number(f.setup_fees), 0);
+  const onInv = data.map(checkoutInvoices), onInvoices = onInv.reduce((a, x) => a + x.charged, 0), notYet = onInv.reduce((a, x) => a + x.waiting, 0);
   let html = (S.testMode ? `<p class="hint">Test mode: only test-item checkouts and test invoices are included, so these are not real chargebacks.</p>` : "")
-    + `<div class="stats"><div class="stat"><div class="n">${money(grand)}</div><div class="l">total to charge back</div></div><div class="stat"><div class="n">${gunits}</div><div class="l">units issued</div></div>${feeTotal ? `<div class="stat"><div class="n">${money(feeTotal)}</div><div class="l">vendor set-up fees</div></div>` : ""}<div class="stat"><div class="n">${Object.keys(groups).length}</div><div class="l">departments</div></div></div>`;
+    + `<div class="stats"><div class="stat"><div class="n">${money(grand)}</div><div class="l">total to charge back</div></div><div class="stat"><div class="n">${gunits}</div><div class="l">units issued</div></div>${feeTotal ? `<div class="stat"><div class="n">${money(feeTotal)}</div><div class="l">vendor set-up fees</div></div>` : ""}<div class="stat"><div class="n">${Object.keys(groups).length}</div><div class="l">departments</div></div></div>`
+    + (data.length ? `<p class="hint">Of ${money(onInvoices + notYet)} in check outs, ${money(onInvoices)} is on invoice coding reports and ${money(notYet)} isn't on an invoice yet. Coding reports go by invoice rather than by date, and also carry Stock Up, which no department is charged for, so the two only agree per department once every check out is on an invoice.</p>` : "");
   Object.values(groups).sort((a, b) => b.total - a.total).forEach((g) => {
     html += `<div class="group panel quiet"><div class="group-head"><h3>${g.dept?.missing ? esc(g.dept.name) : g.dept ? esc(deptLabel(g.dept)) : "No department"}</h3><span class="total">${money(g.total)}</span></div>
       ${g.dept?.missing ? `<p class="hint">No department has code ${SETUP_FEE_DEPT_CODE} yet. Add it under Admin, Departments, and these set-up fees will show under it.</p>` : ""}
-      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Checked out by</th><th>Item</th><th class="num">Qty</th><th class="num">Unit cost</th><th class="num">Total</th><th></th></tr></thead><tbody>`;
-    g.rows.forEach((t) => { html += `<tr><td>${new Date(t.created_at).toLocaleDateString()}</td><td>${esc(userName(t.performed_by))}${enteredBy(t)}</td><td>${esc(t.item ? itemLabel(t.item) : "")}</td><td class="num">${-t.qty_change}</td><td class="num">${money(t.unit_cost)}</td><td class="num">${money(-t.qty_change * Number(t.unit_cost || 0))}</td><td class="actions"><button class="btn small" data-rep-edit="${t.id}">Edit</button></td></tr>`; });
-    g.fees.forEach((f) => { html += `<tr><td>${new Date(f.date + "T00:00:00").toLocaleDateString()}</td><td></td><td>Set-up fees: ${esc(f.vendor)}${f.invoice_no ? " invoice " + esc(f.invoice_no) : ""}</td><td class="num"></td><td class="num"></td><td class="num">${money(f.setup_fees)}</td><td></td></tr>`; });
+      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Checked out by</th><th>Item</th><th class="num">Qty</th><th class="num">Unit cost</th><th class="num">Total</th><th>Invoice</th><th></th></tr></thead><tbody>`;
+    g.rows.forEach((t) => { const ci = checkoutInvoices(t); html += `<tr><td>${new Date(t.created_at).toLocaleDateString()}</td><td>${esc(userName(t.performed_by))}${enteredBy(t)}</td><td>${esc(t.item ? itemLabel(t.item) : "")}</td><td class="num">${-t.qty_change}</td><td class="num">${money(t.unit_cost)}</td><td class="num">${money(-t.qty_change * Number(t.unit_cost || 0))}</td><td${ci.none ? ' class="rep-waiting"' : ""}>${esc(ci.text)}</td><td class="actions"><button class="btn small" data-rep-edit="${t.id}">Edit</button></td></tr>`; });
+    g.fees.forEach((f) => { html += `<tr><td>${new Date(f.date + "T00:00:00").toLocaleDateString()}</td><td></td><td>Set-up fees: ${esc(f.vendor)}${f.invoice_no ? " invoice " + esc(f.invoice_no) : ""}</td><td class="num"></td><td class="num"></td><td class="num">${money(f.setup_fees)}</td><td>${esc(f.invoice_no || `${f.vendor} (no number)`)}</td><td></td></tr>`; });
     html += `</tbody></table></div></div>`;
   });
   out.innerHTML = html;
@@ -2400,10 +2416,10 @@ $("reportOut").addEventListener("click", (e) => {
 $("csvBtn").addEventListener("click", () => {
   if (!S.report) return;
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [["Date", "Dept code", "Department", "Item", "Size", "SKU", "Category", "Qty", "Unit cost", "Total", "Checked out by", "Notes"].map(cell).join(",")];
-  S.report.rows.forEach((t) => lines.push([new Date(t.created_at).toLocaleDateString(), t.department?.code, t.department?.name, t.item ? itemName(t.item) : "", t.item?.size, t.item?.sku, t.item?.category, -t.qty_change, Number(t.unit_cost || 0).toFixed(2), (-t.qty_change * Number(t.unit_cost || 0)).toFixed(2), userName(t.performed_by), t.notes].map(cell).join(",")));
+  const lines = [["Date", "Dept code", "Department", "Item", "Size", "SKU", "Category", "Qty", "Unit cost", "Total", "Checked out by", "Notes", "Invoice"].map(cell).join(",")];
+  S.report.rows.forEach((t) => lines.push([new Date(t.created_at).toLocaleDateString(), t.department?.code, t.department?.name, t.item ? itemName(t.item) : "", t.item?.size, t.item?.sku, t.item?.category, -t.qty_change, Number(t.unit_cost || 0).toFixed(2), (-t.qty_change * Number(t.unit_cost || 0)).toFixed(2), userName(t.performed_by), t.notes, checkoutInvoices(t).text].map(cell).join(",")));
   const d = S.report.feeDept;
-  S.report.fees.forEach((f) => lines.push([new Date(f.date + "T00:00:00").toLocaleDateString(), d?.code || SETUP_FEE_DEPT_CODE, d?.name || `Department ${SETUP_FEE_DEPT_CODE}`, "Vendor set-up fees", "", "", "Set-up", "", "", Number(f.setup_fees).toFixed(2), "", `${f.vendor}${f.invoice_no ? " invoice " + f.invoice_no : ""}`].map(cell).join(",")));
+  S.report.fees.forEach((f) => lines.push([new Date(f.date + "T00:00:00").toLocaleDateString(), d?.code || SETUP_FEE_DEPT_CODE, d?.name || `Department ${SETUP_FEE_DEPT_CODE}`, "Vendor set-up fees", "", "", "Set-up", "", "", Number(f.setup_fees).toFixed(2), "", `${f.vendor}${f.invoice_no ? " invoice " + f.invoice_no : ""}`, f.invoice_no || `${f.vendor} (no number)`].map(cell).join(",")));
   const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${S.report.test ? "TEST-" : ""}apparel-chargebacks-${S.report.from}-to-${S.report.to}.csv`; a.click(); URL.revokeObjectURL(a.href);
 });

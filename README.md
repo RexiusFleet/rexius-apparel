@@ -191,6 +191,12 @@ A made-up example: on invoice 1001 from Sample Screen Printing, garments at $10.
 
 **Reports** adds each invoice's set-up fees to department 10, dated by the invoice date, with a *vendor set-up fees* total at the top. Run it for *Last month* for the monthly figure; the CSV has one row per invoice. Department 10 is whichever department has code `10`. Until one exists, the fees show under *Department 10* with a reminder to add it under Admin, Departments. In test mode they go to the test department.
 
+### How the chargeback report and coding reports relate
+
+They answer different questions, so for any one month they won't match. The **chargeback report** counts each check out in the month it happened. A **coding report** counts it on whichever invoice it lands on, which can be later, or split across two invoices. Coding reports also carry **Stock Up**, money spent on stock nobody has taken yet, which no department is charged for until it's checked out. (Reports saved before 2026-12-02 may also have a *Balance to invoice total* under department 10.) Per department they agree once every check out is on an invoice.
+
+To tie them, the chargeback report's **Invoice** column (since 2026-12-02) says which invoice each check out is on, for example *1001*, or *1001 ($240.00) + 1002 ($60.00)* for a split one, or *Not on an invoice yet*. Set-up fee rows show their invoice too. A line under the totals says how much of the period's check outs is already on coding reports and how much isn't yet. The CSV has the same *Invoice* column, last.
+
 ### Invoice coding reports
 
 Stock is bought ahead and invoiced as it arrives, and departments are charged later, as items are checked out. So each invoice is coded with the department charges made since the last one, and the report goes to accounting with the invoice.
