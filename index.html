@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202223649">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202224728">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -229,6 +229,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 .pill.test { background: var(--chip-bg); color: var(--chip-text); }
 .pill.out { background: var(--pill-off); color: var(--mute); }
 .pill.side { background: var(--pill-off); color: var(--ink-2); }
+.pill.ordered { background: var(--brand-soft); color: var(--green-text); border: 1px solid var(--green); }
 .actions { white-space: nowrap; }
 .actions button { margin-right: 4px; }
 .empty { color: var(--mute); padding: 20px 0; text-align: center; }
@@ -535,7 +536,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
           <div class="field"><label for="invJump">Jump to</label><select id="invJump"><option value="">Choose a product…</option></select></div>
           <div class="field"><label for="invSearch">Search</label><input id="invSearch" placeholder="Name, colour, size or SKU" autocomplete="off"></div>
           <div class="field narrow"><label for="invCat">Category</label><select id="invCat"><option value="">All</option></select></div>
-          <div class="field narrow"><label for="invOnly">Show</label><select id="invOnly"><option value="all">All items</option><option value="low">Low stock only</option><option value="refill">Refill from overflow</option><option value="overflow">In overflow</option></select></div>
+          <div class="field narrow"><label for="invOnly">Show</label><select id="invOnly"><option value="all">All items</option><option value="low">Low stock only</option><option value="refill">Refill from overflow</option><option value="overflow">In overflow</option><option value="order">On order</option></select></div>
         </div>
         <div class="table-wrap"><table id="invTable"><thead><tr><th><button class="sort" type="button" data-sort="item">Item</button></th><th><button class="sort" type="button" data-sort="size">Size</button></th><th><button class="sort" type="button" data-sort="sku">SKU</button></th><th class="num"><button class="sort" type="button" data-sort="on_hand">On hand</button></th><th class="num"><button class="sort" type="button" data-sort="reorder">Reorder at</button></th><th class="num admin-only"><button class="sort" type="button" data-sort="cost">Unit cost</button></th><th></th></tr></thead><tbody></tbody></table></div>
       </div>
@@ -845,8 +846,11 @@ function scopeToMode(q) {
   if (S.testMode) return ids.length ? q.in("item_id", ids) : null;
   return ids.length ? q.not("item_id", "in", `(${ids.join(",")})`) : q;
 }
+// Low and not yet reordered, or needing a refill from overflow: what the orange numbers count.
+const needsAction = (i) => (i.low_stock && !i.on_order_at) || i.refill;
+const shortDay = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 function updateLowBadge() {
-  const n = S.inventory.filter((i) => i.active && (i.low_stock || i.refill) && inScope(i.id)).length;   // to reorder, or to refill from overflow
+  const n = S.inventory.filter((i) => i.active && needsAction(i) && inScope(i.id)).length;   // to reorder (and not already on order), or to refill from overflow
   const b = $("lowBadge"); b.textContent = n; b.style.display = n ? "" : "none";
 }
 
@@ -2139,7 +2143,7 @@ function renderInventory() {
   if (!hasSide) S.invSide = false;
   $("invSideNav").style.display = hasSide ? "" : "none";
   $("invSideNav").querySelectorAll("button").forEach((b) => b.classList.toggle("active", (b.dataset.side === "side") === S.invSide));
-  const sideFlags = all.filter((i) => isSide(i) && (i.low_stock || i.refill)).length;   // side items with a reorder point can still need attention
+  const sideFlags = all.filter((i) => isSide(i) && needsAction(i)).length;   // side items with a reorder point can still need attention
   $("sideBadge").textContent = sideFlags; $("sideBadge").style.display = sideFlags && !S.invSide ? "" : "none";
 
   const active = all.filter((i) => isSide(i) === S.invSide);
@@ -2152,13 +2156,14 @@ function renderInventory() {
   const value = active.reduce((a, i) => a + i.on_hand * Number(i.unit_cost), 0);
   const refill = active.filter((i) => i.refill).length;
   const boxed = active.reduce((a, i) => a + overflowOf(i), 0);
-  $("invStats").innerHTML = `<div class="stat ${low.length ? "warn" : ""}"><div class="n">${low.length}</div><div class="l">${low.length === 1 ? "item" : "items"} at or below reorder point</div></div>
+  const ordered = low.filter((i) => i.on_order_at).length;
+  $("invStats").innerHTML = `<div class="stat ${low.length > ordered ? "warn" : ""}"><div class="n">${low.length}</div><div class="l">${low.length === 1 ? "item" : "items"} at or below reorder point${ordered ? `, ${ordered} of them on order` : ""}</div></div>
     ${refill ? `<div class="stat warn"><div class="n">${refill}</div><div class="l">${refill === 1 ? "item" : "items"} to refill from overflow</div></div>` : ""}
     <div class="stat"><div class="n">${units}</div><div class="l">units on hand${boxed ? `, ${boxed} of them in overflow` : ""}</div></div>
     <div class="stat"><div class="n">${money(value)}</div><div class="l">inventory value at current cost</div></div>`;
 
   const q = $("invSearch").value.trim().toLowerCase(); const cat = $("invCat").value; const only = $("invOnly").value;
-  let rows = active.filter((i) => (!q || `${i.name} ${colorOf(i)} ${i.size || ""} ${i.sku}`.toLowerCase().includes(q)) && (!cat || i.category === cat) && (only !== "low" || i.low_stock) && (only !== "refill" || i.refill) && (only !== "overflow" || overflowOf(i) > 0));
+  let rows = active.filter((i) => (!q || `${i.name} ${colorOf(i)} ${i.size || ""} ${i.sku}`.toLowerCase().includes(q)) && (!cat || i.category === cat) && (only !== "low" || i.low_stock) && (only !== "refill" || i.refill) && (only !== "overflow" || overflowOf(i) > 0) && (only !== "order" || i.on_order_at));
   // Jump to always lists products in product order, whatever the list is sorted by.
   const prods = new Map(); rows.sort(byProduct).forEach((i) => { if (!prods.has(prodKey(i))) prods.set(prodKey(i), itemName(i)); });
   // Unsorted, each product's sizes stay together (Low and Refill are tagged in place, and Show → Low stock only lists just those), so Jump to finds them all in one spot.
@@ -2170,12 +2175,13 @@ function renderInventory() {
   });
   $("invJump").innerHTML = `<option value="">${prods.size ? "Choose a product…" : "No products listed"}</option>` + [...prods].map(([k, label]) => `<option value="${esc(k)}">${esc(label)}</option>`).join("");
   const tb = $("invTable").querySelector("tbody");
-  tb.innerHTML = rows.length ? rows.map((i) => `<tr class="${i.low_stock ? "low" : ""}" data-prod="${esc(prodKey(i))}"><td>${esc(itemName(i))}</td><td>${esc(i.size || "")}</td><td>${esc(i.sku)}</td><td class="num"><strong>${i.on_hand}</strong>${i.low_stock ? ' <span class="pill low">Low</span>' : ""}${i.refill ? ' <span class="pill refill">Refill</span>' : ""}${noReorder(i) && i.on_hand <= 0 ? ' <span class="pill out">Out</span>' : ""}${overflowOf(i) ? `<div class="inv-split">${i.on_rack} on rack · ${i.overflow} in overflow${i.overflow_location ? ` (${esc(i.overflow_location)})` : ""}</div>` : ""}</td><td class="num">${reorderCell(i)}</td><td class="num admin-only">${money(i.unit_cost)}</td><td class="actions">${isAdmin() ? `<button class="btn small" data-adjust="${i.id}">Adjust</button><button class="btn small" data-overflow="${i.id}">Overflow</button>` : ""}</td></tr>`).join("")
+  tb.innerHTML = rows.length ? rows.map((i) => `<tr class="${i.low_stock ? "low" : ""}" data-prod="${esc(prodKey(i))}"><td>${esc(itemName(i))}</td><td>${esc(i.size || "")}</td><td>${esc(i.sku)}</td><td class="num"><strong>${i.on_hand}</strong>${i.low_stock ? ' <span class="pill low">Low</span>' : ""}${i.refill ? ' <span class="pill refill">Refill</span>' : ""}${noReorder(i) && i.on_hand <= 0 ? ' <span class="pill out">Out</span>' : ""}${i.on_order_at ? ' <span class="pill ordered">On order</span>' : ""}${i.on_order_at ? `<div class="inv-split">On order since ${esc(shortDay(i.on_order_at))}${i.on_order_note ? ` · ${esc(i.on_order_note)}` : ""}</div>` : ""}${overflowOf(i) ? `<div class="inv-split">${i.on_rack} on rack · ${i.overflow} in overflow${i.overflow_location ? ` (${esc(i.overflow_location)})` : ""}</div>` : ""}</td><td class="num">${reorderCell(i)}</td><td class="num admin-only">${money(i.unit_cost)}</td><td class="actions">${isAdmin() ? `<button class="btn small" data-adjust="${i.id}">Adjust</button><button class="btn small" data-overflow="${i.id}">Overflow</button>${i.low_stock || i.on_order_at ? `<button class="btn small" data-order="${i.id}">${i.on_order_at ? "On order" : "Mark ordered"}</button>` : ""}` : ""}</td></tr>`).join("")
     : `<tr><td colspan="7" class="empty">${S.items.some((i) => inScope(i.id)) ? "No items match." : S.testMode ? "No test items yet. Add one under Admin → Items while test mode is on." : "No items yet. Admins can add them under Admin → Items."}</td></tr>`;
 }
 $("invTable").addEventListener("click", (e) => {
   const b = e.target.closest("[data-adjust]"); if (b) return openAdjust(b.dataset.adjust);
-  const o = e.target.closest("[data-overflow]"); if (o) openOverflow(o.dataset.overflow);
+  const o = e.target.closest("[data-overflow]"); if (o) return openOverflow(o.dataset.overflow);
+  const r = e.target.closest("[data-order]"); if (r) openOnOrder(r.dataset.order);
 });
 // How many of an item are boxed in overflow. 0 until the overflow SQL has been run.
 const overflowOf = (i) => i.overflow || 0;
@@ -2280,6 +2286,35 @@ async function loadOverflowHistory(id) {
   const el = $("ovHistory"); if (error || !el || !data.length) return;
   if (!S.users.length) await loadUserNames();
   el.innerHTML = `<strong>Recent moves</strong>` + data.map((m) => `<div>${fmtWhen(m.created_at)} · ${Math.abs(m.qty)} ${m.qty > 0 ? "to overflow" : "back to the rack"}${m.note ? ` · ${esc(m.note)}` : userName(m.moved_by) ? ` · ${esc(userName(m.moved_by))}` : ""}</div>`).join("");
+}
+
+// On order (admins): marks an item as reordered, which pauses its weekly reminders for up to 3 weeks. A delivery that
+// takes it above its reorder point takes the mark off in the database (README, On order).
+function openOnOrder(id) {
+  const i = S.inventory.find((x) => x.id === id); if (!i) return;
+  if (!("on_order_at" in i)) return toast("On order isn't set up yet: run the on order SQL first (README, On order).", true);
+  const on = !!i.on_order_at;
+  // Other sizes and colours of the same product: Low and not on order when marking (one order usually covers them), on order when taking it off.
+  const others = S.inventory.filter((x) => x.id !== i.id && x.active && inScope(x.id) && x.name.trim().toLowerCase() === i.name.trim().toLowerCase()
+    && (on ? !!x.on_order_at : x.low_stock && !x.on_order_at));
+  const sizeOf = (x) => [colorOf(x), x.size].filter(Boolean).join(" ") || x.sku;
+  openModal(`<h2>${on ? "On order" : "Mark ordered"}</h2><p>${esc(itemLabel(i))} · <strong>${i.on_hand}</strong> on hand, reorder at ${reorderCell(i)}</p>
+    ${on ? `<p>On order since <strong>${esc(shortDay(i.on_order_at))}</strong>${userName(i.on_order_by) ? ` (${esc(userName(i.on_order_by))})` : ""}.</p>` : ""}
+    <p class="hint">While it's on order, the weekly low-stock reminders leave it out for up to 3 weeks. The mark comes off by itself when a delivery takes it above its reorder point.</p>
+    <div class="field"><label for="ooNote">Note (optional)</label><input id="ooNote" maxlength="120" value="${esc(i.on_order_note || "")}" placeholder="e.g. due Dec 10"></div>
+    ${others.length ? `<label class="check" style="white-space:normal"><input type="checkbox" id="ooAll" ${on ? "" : "checked"}>${on ? "Also for" : "Also mark"} the other ${others.length === 1 ? "size" : "sizes"} of ${esc(i.name)} ${on ? "on order" : others.length === 1 ? "that is Low" : "that are Low"}: ${esc(others.map(sizeOf).join(", "))}</label>` : ""}
+    <div class="btn-row"><button class="btn primary" id="ooSave">${on ? "Save note" : "Mark ordered"}</button>${on ? `<button class="btn" id="ooClear">Not on order any more</button>` : ""}<button class="btn" onclick="closeModal()">Cancel</button></div>`);
+  const save = async (mark, btn) => {
+    if (btn.disabled) return; document.querySelectorAll("#ooSave, #ooClear").forEach((b) => { b.disabled = true; });   // a second tap can't save it twice
+    const ids = [id, ...($("ooAll")?.checked ? others.map((x) => x.id) : [])];
+    const { error } = await sb.rpc("set_on_order", { p_item_ids: ids, p_on: mark, p_note: $("ooNote").value.trim() });
+    if (error) { document.querySelectorAll("#ooSave, #ooClear").forEach((b) => { b.disabled = false; }); return fail(error, "Couldn't save"); }
+    closeModal();
+    toast(!mark ? `Took ${plural(ids.length, "item")} off order` : on ? (ids.length > 1 ? `Note saved on ${plural(ids.length, "item")}` : "Note saved") : `Marked ${plural(ids.length, "item")} on order`);
+    await refreshInventory();
+  };
+  $("ooSave").addEventListener("click", (e) => save(true, e.currentTarget));
+  if (on) $("ooClear").addEventListener("click", (e) => save(false, e.currentTarget));
 }
 
 /* Low-stock emails: a warning when they stop going out, and the list of recent ones (README, Low-stock emails). */

@@ -23,6 +23,9 @@ export type Alert = {
   reminder?: boolean;
   /** When an email about this item last went out (any earlier alert), if ever. */
   last_emailed?: string | null;
+  /** When an admin marked it on order (reorder placed), and their note. */
+  on_order_at?: string | null;
+  on_order_note?: string | null;
 };
 
 /** An item that is Low or needs a Refill right now, as apparel.low_stock_items() returns it. */
@@ -37,10 +40,12 @@ export type LowItem = {
   is_test: boolean;
   kind?: "low" | "refill";
   last_emailed?: string | null;
+  on_order_at?: string | null;
+  on_order_note?: string | null;
 };
 
 /** What a line about an item needs: an alert, or one of the items listed under "Also low stock". */
-type Line = Pick<Alert, "name" | "size" | "sku" | "on_hand" | "reorder_threshold" | "kind" | "overflow" | "last_emailed">;
+type Line = Pick<Alert, "name" | "size" | "sku" | "on_hand" | "reorder_threshold" | "kind" | "overflow" | "last_emailed" | "on_order_at" | "on_order_note">;
 
 /** An app user, as apparel.admin_list_users() returns it. */
 export type AppUser = {
@@ -212,8 +217,11 @@ const lowLine = (a: Line) => {
   return `- ${itemName(a)} (${a.sku}): ${a.on_hand} on hand${boxed}, reorder at ${a.reorder_threshold}`;
 };
 const refillLine = (a: Line) => `- ${itemName(a)} (${a.sku}): ${rackOf(a)} on the rack, ${overflowOf(a)} in overflow, refill at ${a.reorder_threshold}`;
-/** A line in the reminder and "Also low stock" lists, which mix both kinds and say when it was last emailed. */
-const statusLine = (a: Line) => (isRefill(a) ? refillLine(a) : lowLine(a)) + (a.last_emailed ? `; last emailed ${day(a.last_emailed)}` : "");
+/** "on order since Dec 1 (due Dec 10)", or "" when it isn't on order. */
+const onOrder = (a: Line) => (a.on_order_at ? `on order since ${day(a.on_order_at)}${a.on_order_note ? ` (${a.on_order_note})` : ""}` : "");
+/** A line in the reminder and "Also low stock" lists, which mix both kinds and say when it was last emailed and whether it's on order. */
+const statusLine = (a: Line) =>
+  (isRefill(a) ? refillLine(a) : lowLine(a)) + (a.last_emailed ? `; last emailed ${day(a.last_emailed)}` : "") + (onOrder(a) ? `; ${onOrder(a)}` : "");
 
 export function textBody(items: Alert[], appUrl: string, isTest: boolean, also: LowItem[] = []): string {
   const fresh = items.filter((a) => !isReminder(a));
@@ -277,7 +285,8 @@ ${table(`${itemHeads}${head("On the rack", "right")}${head("In overflow", "right
   // Last emailed column shows when there's a date to show.
   const statusTable = (list: Line[]) => {
     const note = (a: Line) =>
-      isRefill(a) ? `${rackOf(a)} on the rack, ${overflowOf(a)} in overflow: refill` : overflowOf(a) > 0 ? `${overflowOf(a)} of them in overflow` : "";
+      [isRefill(a) ? `${rackOf(a)} on the rack, ${overflowOf(a)} in overflow: refill` : overflowOf(a) > 0 ? `${overflowOf(a)} of them in overflow` : "", onOrder(a)]
+        .filter(Boolean).join("; ");
     const notes = list.some((a) => note(a));
     const dates = list.some((a) => a.last_emailed);
     const rows = list

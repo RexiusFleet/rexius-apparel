@@ -32,7 +32,11 @@
 -- again with pg_cron on (the results say so).
 --
 -- Run before deploying the low-stock-alert function that goes with
--- it. Safe to re-run.
+-- it. Safe to re-run until 20261205120000_on_order.sql has run.
+-- After that, running this file again stops with an error ("cannot
+-- change return type of existing function") and changes nothing:
+-- the on order file holds the current versions of the functions
+-- below. The morning pg_cron job is set up only here.
 -- ============================================================
 
 begin;

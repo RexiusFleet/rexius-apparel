@@ -152,4 +152,13 @@ assert.ok(testEmail.text.includes("Also low stock right now:\n\n- Test Product S
 assert.ok(!testEmail.text.includes("BN-GREY-OS"));
 assert.ok(!buildMessage([alert({})], APP, false).text.includes("Also low"), "nothing else low: no section");
 
+// On order: said in the reminder and "Also low stock" lines, with the note, in the text and the HTML.
+msg = buildMessage([alert({ id: 60, reminder: true, on_order_at: "2026-12-01T18:00:00Z", on_order_note: "due Dec 10" })], APP, false,
+  [low({ on_order_at: "2026-12-02T18:00:00Z" })]);
+assert.ok(msg.text.includes("): 4 on hand, reorder at 5; on order since Dec 1 (due Dec 10)\n"));
+assert.ok(msg.text.includes("- Beanie – Grey OS (BN-GREY-OS): 1 on hand, reorder at 2; on order since Dec 2\n"));
+assert.ok(msg.html.includes(">on order since Dec 1 (due Dec 10)</td>") && msg.html.includes(">on order since Dec 2</td>"));
+msg = buildMessage([alert({ id: 61, reminder: true, kind: "refill", on_hand: 20, overflow: 16, on_order_at: "2026-12-01T18:00:00Z" })], APP, false);
+assert.ok(msg.html.includes(">4 on the rack, 16 in overflow: refill; on order since Dec 1</td>"));
+
 console.log("message tests passed");

@@ -24,7 +24,11 @@
 -- blanks its reorder point. Running it again leaves items as
 -- they are, so changes made in the app afterwards are kept.
 --
--- Run before pushing the page that goes with it. Safe to re-run.
+-- Run before pushing the page that goes with it. Safe to re-run
+-- until 20261205120000_on_order.sql has run. After that, running
+-- this file again stops with an error ("cannot drop columns from
+-- view") and changes nothing: the on order file holds the current
+-- version of apparel.inventory.
 -- ============================================================
 
 begin;
