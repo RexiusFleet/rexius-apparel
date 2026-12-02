@@ -1,4 +1,12 @@
 -- ============================================================
+-- DO NOT RE-RUN on a project that has had
+-- 20261202210000_split_checkouts_across_coding_reports.sql. Running
+-- this one again puts back the old coding_report() without any
+-- error, and the next coding report saved would charge every check
+-- out again, in full. If that ever happens, run the split file
+-- again before saving any report. Kept for a new project, run in
+-- date order.
+-- ============================================================
 -- Check out by department, without employees.
 --
 -- A check out now records only the item, the quantity and the
@@ -24,7 +32,7 @@
 -- earlier check outs stay as they are; the app no longer uses them.
 --
 -- Order: run this first, then deploy admin-users, then push the
--- page. Safe to re-run.
+-- page. Was safe to re-run until the split file (see the top).
 -- ============================================================
 
 begin;

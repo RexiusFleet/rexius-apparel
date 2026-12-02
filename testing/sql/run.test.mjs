@@ -81,7 +81,7 @@ test("an inactive user, and a login that isn't an app user, see nothing and can 
   await tx("receive", 10);
   const stranger = (await s.one("insert into auth.users (email) values ('other-app@example.com') returning id")).id;   // a login from the other app in the shared project
   for (const who of [gone, stranger]) await s.as(who, async () => {
-    for (const t of ["items", "inventory", "departments", "transactions", "invoices", "vendor_aliases", "cost_updates", "coding_reports", "overflow_moves", "low_stock_alerts"])
+    for (const t of ["items", "inventory", "departments", "transactions", "invoices", "vendor_aliases", "cost_updates", "coding_reports", "coding_report_lines", "overflow_moves", "low_stock_alerts"])
       assert.equal((await s.q(`select 1 from apparel.${t}`)).length, 0, `${t} is hidden`);
     assert.match(await s.fails(() => s.q("insert into apparel.transactions (type, item_id, qty_change, department_id, performed_by) values ('checkout', $1, -1, $2, $3)", [item, dept20, who])), /row-level security/);
   });
@@ -325,7 +325,7 @@ test("deleting an invoice puts back the costs it set, unless they changed since,
   assert.equal(Number((await s.one("select count(*) n from apparel.cost_updates where invoice_id is null or invoice_id = $1", [nov])).n), 0, "its cost history is gone");
   assert.equal(Number((await s.one("select count(*) n from apparel.cost_updates where invoice_id = $1", [dec])).n), 1, "December's stays");
   assert.equal((await s.q("select id from apparel.coding_reports")).length, 0, "its coding report is gone");
-  assert.equal((await s.one("select report_id from apparel.transactions where type = 'checkout'")).report_id, null, "the check out is free for the next report");
+  assert.equal((await s.q("select 1 from apparel.coding_report_lines")).length, 0, "the check out is free for the next report");
 });
 
 /* ---------------- Low-stock alerts ---------------- */
@@ -430,22 +430,65 @@ test("coding report: check outs fill the invoice, and what's left is Stock Up", 
   assert.deepEqual(r.lines.map((l) => [l.dept_code, l.qty, Number(l.amount), l.checked_out_by]), [["20", 2, 20, "Ada"], ["20", 3, 30, "Ada"]]);
 });
 
-test("coding report: check outs that don't fit carry over, oldest first, and the gap goes to department 10", async () => {
+// How much of each check out has been charged on reports, against its whole amount.
+const charged = (s) => s.q(`select round(-t.qty_change * t.unit_cost, 2)::float8 whole, coalesce(sum(l.amount), 0)::float8 charged
+  from apparel.transactions t left join apparel.coding_report_lines l on l.transaction_id = t.id
+  where t.type = 'checkout' group by t.id order by t.created_at`);
+
+test("coding report: the check out at the edge is split, and the rest of it goes first on the next invoice", async () => {
   const { s, invoice, out, report, sums } = await codingSetup();
   await out(4, 1); await out(5, 2); await out(1, 3);        // $40, $50, $10
-  const first = await invoice(70, 5);                       // $65 to fill: only the $40 fits
+  const first = await invoice(70, 5);                       // $65 to fill: the $40 and $25 of the $50
   let r = await report(first, true);
   assert.equal(r.saved, true);
-  assert.deepEqual([r.report.charges_total, r.report.gap, r.report.stock_up, r.report.carried_count, r.report.carried_total].map(Number), [40, 25, 0, 2, 60]);
+  assert.deepEqual([r.report.charges_total, r.report.gap, r.report.stock_up, r.report.carried_count, r.report.carried_total].map(Number), [65, 0, 0, 2, 35]);
   assert.equal(sums(r), 70);
-  // Saved: asking again returns the same report, and its check out is taken.
+  assert.deepEqual(r.lines.map((l) => [l.qty, Number(l.amount), Number(l.full_amount)]), [[4, 40, 40], [5, 25, 50]]);
+  // Saved: asking again returns the same report, and its check outs are taken.
   assert.deepEqual((await report(first)).report, r.report);
   assert.deepEqual((await report(first, true)).report, r.report, "saving again changes nothing");
   assert.equal((await s.q("select 1 from apparel.coding_reports")).length, 1);
-  // The next invoice takes what carried over, and nothing twice.
+  // The next invoice takes the other $25 of the $50 first, then the $10, and nothing twice.
   r = await report(await invoice(100), true);
-  assert.deepEqual([r.report.charges_total, r.report.stock_up, r.report.carried_count].map(Number), [60, 40, 0]);
-  assert.equal(Number((await s.one("select count(*) n from apparel.transactions where type = 'checkout' and report_id is null")).n), 0, "every check out is on exactly one report");
+  assert.deepEqual([r.report.charges_total, r.report.stock_up, r.report.carried_count].map(Number), [35, 65, 0]);
+  assert.deepEqual(r.lines.map((l) => [Number(l.amount), Number(l.full_amount)]), [[25, 50], [10, 10]]);
+  assert.ok((await charged(s)).every((c) => c.charged === c.whole), "every check out is charged exactly once in all");
+});
+
+test("coding report: one check out bigger than the invoice no longer holds up the others or goes to department 10", async () => {
+  const { s, invoice, out, report, sums } = await codingSetup();
+  await out(30, 1); await out(2, 2); await out(3, 3);       // $300, then $20 and $30
+  const totals = async (amount) => { const r = await report(await invoice(amount), true); assert.equal(sums(r), amount); return r; };
+  let r = await totals(100);
+  assert.deepEqual([r.report.charges_total, r.report.gap, r.report.carried_count, r.report.carried_total].map(Number), [100, 0, 3, 250]);
+  assert.deepEqual(r.lines.map((l) => [Number(l.amount), Number(l.full_amount)]), [[100, 300]]);
+  const middle = await totals(150);                          // $150 more of the $300
+  r = await totals(120);                                     // its last $50, the $20, the $30, then $20 Stock Up
+  assert.deepEqual(r.lines.map((l) => Number(l.amount)), [50, 20, 30]);
+  assert.deepEqual([r.report.charges_total, r.report.stock_up, r.report.carried_count].map(Number), [100, 20, 0]);
+  assert.deepEqual((await charged(s)).map((c) => c.charged), [300, 20, 30]);
+
+  // Deleting the middle report puts its $150 back, first in line for the next invoice.
+  await s.q("delete from apparel.coding_reports where id = $1", [middle.report.id]);
+  assert.deepEqual((await charged(s)).map((c) => c.charged), [150, 20, 30]);
+  r = await report(await invoice(200));
+  assert.deepEqual(r.lines.map((l) => [Number(l.amount), Number(l.full_amount)]), [[150, 300]]);
+  assert.equal(Number(r.report.stock_up), 50);
+
+  // A check out on a saved report can't be deleted (undone) until the report is.
+  const first = (await s.one("select id from apparel.transactions where type = 'checkout' order by created_at limit 1")).id;
+  assert.match(await s.fails(() => s.q("delete from apparel.transactions where id = $1", [first])), /foreign key/);
+});
+
+test("coding report: a $0 check out goes on the next report once", async () => {
+  const { s, item, invoice, out, report } = await codingSetup();
+  await s.q("update apparel.items set unit_cost = 0 where id = $1", [item]);
+  await out(1, 1);
+  let r = await report(await invoice(50), true);
+  assert.deepEqual(r.lines.map((l) => [l.qty, Number(l.amount)]), [[1, 0]]);
+  assert.equal(Number(r.report.stock_up), 50);
+  r = await report(await invoice(50));
+  assert.deepEqual(r.lines, [], "not again");
 });
 
 test("coding report: a preview changes nothing, and deleting a report frees its check outs", async () => {
@@ -454,10 +497,27 @@ test("coding report: a preview changes nothing, and deleting a report frees its 
   const inv = await invoice(50);
   await report(inv);
   assert.equal((await s.q("select 1 from apparel.coding_reports")).length, 0);
+  assert.equal((await s.q("select 1 from apparel.coding_report_lines")).length, 0);
   const saved = await report(inv, true);
-  assert.equal(Number((await s.one("select count(*) n from apparel.transactions where report_id = $1", [saved.report.id])).n), 1);
+  assert.equal(Number((await s.one("select count(*) n from apparel.coding_report_lines where report_id = $1", [saved.report.id])).n), 1);
   await s.q("delete from apparel.coding_reports where id = $1", [saved.report.id]);
-  assert.equal(Number((await s.one("select count(*) n from apparel.transactions where type = 'checkout' and report_id is null")).n), 1);
+  assert.equal((await s.q("select 1 from apparel.coding_report_lines")).length, 0);
+  assert.equal((await report(await invoice(50))).lines.length, 1, "the check out is waiting again");
+});
+
+test("coding report: check outs on reports saved before the split moved over whole, and the old marks were emptied", async () => {
+  const { db, s, admin, invoice, out, report } = await codingSetup();
+  await out(4, 1); await out(5, 2);                         // $40 on an old-style report, $50 waiting
+  const inv = await invoice(70);
+  // An old-style saved report: the check out marked with report_id, and the $30 gap to department 10.
+  const rep = (await s.one("insert into apparel.coding_reports (invoice_id, invoice_total, charges_total, gap, carried_count, carried_total, created_by) values ($1, 70, 40, 30, 1, 50, $2) returning id", [inv, admin])).id;
+  await s.q("update apparel.transactions set report_id = $1 where created_at = '2026-11-01T12:00:00Z'", [rep]);
+  assert.equal(await rerun(db, "20261202210000_split_checkouts_across_coding_reports"), null);
+  assert.equal(Number((await s.one("select count(*) n from apparel.transactions where report_id is not null")).n), 0);
+  const old = await report(inv);
+  assert.equal(old.saved, true);
+  assert.deepEqual([old.report.gap, ...old.lines.map((l) => l.amount)].map(Number), [30, 40], "it reads as it did");
+  assert.deepEqual((await report(await invoice(50))).lines.map((l) => Number(l.amount)), [50], "only the other one is waiting");
 });
 
 test("coding report: test items' check outs never land on a real invoice", async () => {
@@ -479,7 +539,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202190000_delete_document_undoes_it"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -493,14 +553,23 @@ test("old SQL files run again by mistake: most stop with an error and change not
   assert.equal(await source("queue_low_stock_alerts"), before, "the low-stock trigger is untouched");
 });
 
-// The one exception, which is why that file carries a warning at the top.
-test("the old coding reports file run again breaks coding reports, and the check out by department file repairs them", async () => {
-  const { db, s, invoice, report } = await codingSetup();
+// The exceptions, which is why those files carry a warning at the top.
+test("older coding report and delete files run again put back old versions, and the split file puts the current ones back", async () => {
+  const { db, s, admin, invoice, out, report } = await codingSetup();
+  const splits = async () => (await s.one("select prosrc like '%coding_report_lines%' b from pg_proc where proname = 'coding_report'")).b;
+  const countsLines = async () => (await s.one("select prosrc like '%coding_report_lines%' b from pg_proc where proname = 'delete_document'")).b;
+  await out(2, 1);
   const inv = await invoice(50);
   assert.equal(await rerun(db, "20261110120000_invoice_coding_reports"), null, "it runs without any error");
   assert.match(await s.fails(() => report(inv)), /employees/);
-  assert.equal(await rerun(db, "20261118120000_checkout_by_department"), null);
-  assert.equal((await report(inv)).saved, false, "coding reports work again");
+  assert.equal(await rerun(db, "20261118120000_checkout_by_department"), null, "it runs without any error");
+  assert.equal(await splits(), false, "and puts back whole check outs only");
+  assert.equal(await rerun(db, "20261202190000_delete_document_undoes_it"), null, "it runs without any error");
+  assert.equal(await countsLines(), false, "and puts back the old count");
+  assert.equal(await rerun(db, "20261202210000_split_checkouts_across_coding_reports"), null);
+  assert.equal(await splits(), true); assert.equal(await countsLines(), true);
+  await s.login(admin);
+  assert.deepEqual((await report(inv)).lines.map((l) => Number(l.amount)), [20], "coding reports work again");
 });
 
 // Another one: the first packing slip file puts back the receive function that allowed a slip twice.

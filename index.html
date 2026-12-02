@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202201401">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202202912">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -376,6 +376,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 .coding-report .rep-total { font-variant-numeric: tabular-nums; }
 .coding-report .rep-head { margin: 0 0 12px; }
 .coding-report .rep-note { margin: 10px 0; color: var(--mute); font-size: 14px; }
+.coding-report .rep-part { color: var(--mute); font-size: 13px; }
 .coding-report .rep-sum td { border-top: 1.5px solid var(--line-strong); border-bottom: 0; }
 
 @media print {
@@ -386,7 +387,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
   body.print-report #reportSheet { display: block; color: #000; font-family: var(--font); font-size: 10.5pt; }
   #reportSheet h2 { font-size: 16pt; margin: 0 0 6pt; } #reportSheet h3 { font-size: 12pt; margin: 14pt 0 3pt; break-after: avoid; }
   #reportSheet table { font-size: 10pt; } #reportSheet th, #reportSheet td { padding: 3pt 5pt; color: #000; border-color: #999; }
-  #reportSheet tr { break-inside: avoid; } #reportSheet .rep-note { color: #333; }
+  #reportSheet tr { break-inside: avoid; } #reportSheet .rep-note, #reportSheet .rep-part { color: #333; }
   @page { size: letter; margin: 0; }
   #labelSheet .sheet { height: 11in; page-break-after: always; }
 }
@@ -1930,11 +1931,13 @@ $("invoicesTable").addEventListener("click", async (e) => {
 /* =========================================================
    INVOICE CODING REPORTS (admin only)
    Each invoice is coded with the department charges made since the last
-   one: set-up fees to department SETUP_FEE_DEPT_CODE, then check outs not
-   yet on a report (oldest first, whole check outs), then Stock Up for what
-   is left, or a balance to that department when check outs carry over.
+   one: set-up fees to department SETUP_FEE_DEPT_CODE, then what's still to
+   charge on check outs, oldest first, with the one at the edge split so the
+   rest of it goes first on the next invoice, then Stock Up for what is left.
+   Reports saved before 2026-12-02 may also have a balance to that department.
    apparel.coding_report() does the arithmetic and the saving.
    ========================================================= */
+const isPart = (l) => Number(l.amount) !== Number(l.full_amount);
 async function openCodingReport(invoiceId, save = false) {
   const { data, error } = await sb.rpc("coding_report", { p_invoice_id: invoiceId, p_save: save });
   if (error) return fail(error, save ? "Couldn't save the coding report" : "Couldn't build the coding report");
@@ -1964,14 +1967,14 @@ function codingReportHtml(d) {
       Number(r.gap) && g.code === SETUP_FEE_DEPT_CODE ? `<tr><td></td><td></td><td>Balance to invoice total</td><td class="num"></td><td class="num"></td><td class="num">${money(r.gap)}</td></tr>` : ""].join("");
     return `<h3>Dept ${esc(g.code)} <span class="rep-total">${money(g.amount)}</span></h3>
       <table><thead><tr><th>Date</th><th>Checked out by</th><th>Item</th><th class="num">Qty</th><th class="num">Unit cost</th><th class="num">Total</th></tr></thead><tbody>
-      ${ls.map((l) => `<tr><td>${day(l.date)}</td><td>${esc(l.checked_out_by || "")}</td><td>${esc(itemLabel({ name: l.item, size: l.size, sku: l.sku }))}</td><td class="num">${l.qty}</td><td class="num">${money(l.unit_cost)}</td><td class="num">${money(l.amount)}</td></tr>`).join("")}${extra}</tbody></table>`;
+      ${ls.map((l) => `<tr><td>${day(l.date)}</td><td>${esc(l.checked_out_by || "")}</td><td>${esc(itemLabel({ name: l.item, size: l.size, sku: l.sku }))}${isPart(l) ? `<br><span class="rep-part">Part of a ${money(l.full_amount)} check out</span>` : ""}</td><td class="num">${l.qty}</td><td class="num">${money(l.unit_cost)}</td><td class="num">${money(l.amount)}</td></tr>`).join("")}${extra}</tbody></table>`;
   }).join("");
   return `<div class="coding-report">
     <h2>Invoice coding report${r.is_test ? " (TEST)" : ""}</h2>
     <p class="rep-head"><strong>${esc(v.vendor)}</strong> · Invoice ${esc(v.invoice_no || "(no number)")}${v.invoice_date ? " · " + esc(fmtDate(v.invoice_date)) : ""} · Total <strong>${money(r.invoice_total)}</strong>${d.saved ? `<br>Report saved ${esc(whenDone(r.created_at))}` : ""}</p>
     <table><thead><tr><th>Dept code</th><th></th><th class="num">Amount</th></tr></thead><tbody>${summary}
       <tr class="rep-sum"><td><strong>Invoice total</strong></td><td></td><td class="num"><strong>${money(rows.reduce((t, g) => t + g.amount, 0))}</strong></td></tr></tbody></table>
-    ${r.carried_count ? `<p class="rep-note">${plural(r.carried_count, "newer check out")} totalling ${money(r.carried_total)} didn't fit on this invoice and ${r.carried_count === 1 ? "carries" : "carry"} over to the next one.</p>` : ""}
+    ${r.carried_count ? `<p class="rep-note">${money(r.carried_total)} on ${plural(r.carried_count, "check out")} didn't fit on this invoice and carries over to the next one.</p>` : ""}
     ${groups || `<p class="rep-note">No check outs were waiting, so nothing is charged to departments on this invoice.</p>`}
   </div>`;
 }
@@ -1987,7 +1990,7 @@ function renderCodingReport() {
   if ($("crPrint")) $("crPrint").addEventListener("click", () => printCodingReport(d));
   if ($("crCsv")) $("crCsv").addEventListener("click", () => downloadCodingCsv(d));
   if ($("crDelete")) $("crDelete").addEventListener("click", async () => {
-    if (!confirm(`Delete this coding report? Its ${plural(d.lines.length, "check out")} will go on the next invoice's report instead.`)) return;
+    if (!confirm(`Delete this coding report? What it charged on its ${plural(d.lines.length, "check out")} will go on the next invoice's report instead.`)) return;
     const { error } = await sb.from("coding_reports").delete().eq("id", d.report.id);
     if (error) return fail(error, "Couldn't delete the report");
     S.coding = null; closeModal(); toast("Coding report deleted"); loadInvoices();
@@ -2006,8 +2009,8 @@ function downloadCodingCsv(d) {
   const r = d.report, v = d.invoice, { codeOf } = codingSummary(d);
   const cell = (x) => `"${String(x ?? "").replace(/"/g, '""')}"`;
   const head = [v.invoice_no || "", v.vendor, v.invoice_date || ""];
-  const lines = [["Invoice no.", "Vendor", "Invoice date", "Dept code", "Type", "Date", "Checked out by", "Item", "Size", "Qty", "Unit cost", "Amount"].map(cell).join(",")];
-  d.lines.forEach((l) => lines.push([...head, codeOf(l), "Check out", new Date(l.date).toLocaleDateString(), l.checked_out_by, itemName({ name: l.item, sku: l.sku }), l.size, l.qty, Number(l.unit_cost).toFixed(2), Number(l.amount).toFixed(2)].map(cell).join(",")));
+  const lines = [["Invoice no.", "Vendor", "Invoice date", "Dept code", "Type", "Date", "Checked out by", "Item", "Size", "Qty", "Unit cost", "Amount", "Check out total"].map(cell).join(",")];
+  d.lines.forEach((l) => lines.push([...head, codeOf(l), isPart(l) ? "Check out (part)" : "Check out", new Date(l.date).toLocaleDateString(), l.checked_out_by, itemName({ name: l.item, sku: l.sku }), l.size, l.qty, Number(l.unit_cost).toFixed(2), Number(l.amount).toFixed(2), Number(l.full_amount).toFixed(2)].map(cell).join(",")));
   const extra = (code, type, amount) => { if (Number(amount)) lines.push([...head, code, type, "", "", "", "", "", "", Number(amount).toFixed(2)].map(cell).join(",")); };
   extra(SETUP_FEE_DEPT_CODE, "Set-up fees", r.setup_fees); extra(SETUP_FEE_DEPT_CODE, "Balance to invoice total", r.gap); extra("Stock Up", "Stock Up", r.stock_up);
   const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
@@ -2215,7 +2218,7 @@ async function loadOverflowHistory(id) {
 
 async function loadActivity() {
   if (!isAdmin()) return;   // checkout users don't see recent activity
-  const q = scopeToMode(sb.from("transactions").select("id, type, qty_change, unit_cost, notes, created_at, performed_by, entered_by, invoice_id, report_id, item:items(name,color,size,sku), department:departments(id,name,code), invoice:invoices(vendor,invoice_no,order_no,doc_type)").order("created_at", { ascending: false }).limit(60));
+  const q = scopeToMode(sb.from("transactions").select("id, type, qty_change, unit_cost, notes, created_at, performed_by, entered_by, invoice_id, coded:coding_report_lines(count), item:items(name,color,size,sku), department:departments(id,name,code), invoice:invoices(vendor,invoice_no,order_no,doc_type)").order("created_at", { ascending: false }).limit(60));
   const { data, error } = q ? await q : { data: [] };
   if (error) return fail(error, "Couldn't load activity");
   if (!S.users.length) await loadUserNames();
@@ -2235,7 +2238,7 @@ function renderActivity() {
     const what = { checkout: "Checked out", receive: "Received", adjust: "Adjusted" }[t.type];
     const inv = t.invoice && isAdmin() ? `<div class="meta sub"><button class="linkish" data-inv="${t.invoice_id}">${esc(docLabel(t.invoice))}</button></div>` : "";
     const details = t.type === "checkout" ? esc(deptLabel(t.department)) + (t.notes ? `<div class="meta sub">${esc(t.notes)}</div>` : "") : esc(t.notes || "") + inv;
-    return `<tr><td>${fmtWhen(t.created_at)}</td><td>${what}</td><td>${esc(t.item ? itemLabel(t.item) : "")}</td><td class="num">${t.qty_change > 0 ? "+" : ""}${t.qty_change}</td><td>${details}</td><td>${esc(userName(t.performed_by) || "—")}${enteredBy(t)}</td><td class="actions">${isAdmin() && t.type === "checkout" ? `<button class="btn small" data-edit-tx="${t.id}">Edit</button>` : ""}${isAdmin() ? `<button class="btn small danger" data-del="${t.id}"${t.report_id ? ' data-coded="1"' : ""}>Undo</button>` : ""}</td></tr>`;
+    return `<tr><td>${fmtWhen(t.created_at)}</td><td>${what}</td><td>${esc(t.item ? itemLabel(t.item) : "")}</td><td class="num">${t.qty_change > 0 ? "+" : ""}${t.qty_change}</td><td>${details}</td><td>${esc(userName(t.performed_by) || "—")}${enteredBy(t)}</td><td class="actions">${isAdmin() && t.type === "checkout" ? `<button class="btn small" data-edit-tx="${t.id}">Edit</button>` : ""}${isAdmin() ? `<button class="btn small danger" data-del="${t.id}"${isCoded(t) ? ' data-coded="1"' : ""}>Undo</button>` : ""}</td></tr>`;
   }).join("") : `<tr><td colspan="7" class="empty">No ${S.testMode ? "test " : ""}activity yet.</td></tr>`;
 }
 $("actMoreBtn").addEventListener("click", () => { S.actOpen = !S.actOpen; renderActivity(); });
@@ -2255,9 +2258,11 @@ const enteredBy = (t) => t.entered_by && t.entered_by !== t.performed_by ? `<div
 
 // Admins fix a check out after the fact: who it's for, its department and notes. Quantity isn't
 // changed here (undo it and check out again), and one on a saved coding report is left alone.
+// A check out on any saved coding report, even only part of it, is locked until that report is deleted.
+const isCoded = (t) => (t.coded?.[0]?.count || 0) > 0;
 function openEditCheckout(t, after) {
   if (!t) return;
-  if (t.report_id) return toast("This check out is on a saved invoice coding report. Delete that report first (Admin, Documents, Report).", true);
+  if (isCoded(t)) return toast("This check out is on a saved invoice coding report. Delete that report first (Admin, Documents, Report).", true);
   const deptId = t.department?.id || "";
   const people = S.users.filter((u) => u.active || u.user_id === t.performed_by).sort((a, b) => (a.display_name || "").localeCompare(b.display_name || ""));
   const depts = S.departments.filter((d) => (d.active && rowInScope(d)) || d.id === deptId);
@@ -2320,7 +2325,7 @@ async function runReport() {
   const start = new Date(from + "T00:00:00"), end = new Date(to + "T00:00:00"); end.setDate(end.getDate() + 1);
   const deptFilter = $("repDept").value;
   const txQuery = () => {
-    let q = sb.from("transactions").select("id, qty_change, unit_cost, notes, created_at, performed_by, entered_by, report_id, item:items(name,color,size,sku,category), department:departments(id,name,code)")
+    let q = sb.from("transactions").select("id, qty_change, unit_cost, notes, created_at, performed_by, entered_by, coded:coding_report_lines(count), item:items(name,color,size,sku,category), department:departments(id,name,code)")
       .eq("type", "checkout").gte("created_at", start.toISOString()).lt("created_at", end.toISOString()).order("created_at").order("id");
     if (deptFilter) q = q.eq("department_id", deptFilter);
     return scopeToMode(q);

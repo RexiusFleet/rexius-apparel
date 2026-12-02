@@ -5,9 +5,10 @@
 -- would put the old function back without any error, and it reads
 -- the employees table, which has since been deleted, so every coding
 -- report would then fail ("relation apparel.employees does not
--- exist"). If that ever happens, run the check out by department
--- file again: it puts the current function back. Kept for a new
--- project, run in date order.
+-- exist"). If that ever happens, run
+-- 20261202210000_split_checkouts_across_coding_reports.sql again:
+-- it puts the current function back. Kept for a new project, run
+-- in date order.
 -- ============================================================
 -- Invoice coding reports.
 --

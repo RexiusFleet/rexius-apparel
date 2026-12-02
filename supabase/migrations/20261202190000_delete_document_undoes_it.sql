@@ -31,7 +31,10 @@
 --   costs_kept: [{ item_id, cost_now }],
 --   setup_fees, report_checkouts (null when it has no coding report) }
 --
--- Safe to re-run: the function is replaced.
+-- Safe to re-run: the function is replaced. But since
+-- 20261202210000_split_checkouts_across_coding_reports.sql, which
+-- replaced it again, re-running this one makes the delete preview
+-- miss the coding report's check outs; run that file again after.
 -- ============================================================
 
 begin;
