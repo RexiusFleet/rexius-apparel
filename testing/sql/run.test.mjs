@@ -203,6 +203,43 @@ test("the database's vendor names follow the same rules as the page and the docu
   }
 });
 
+test("an older invoice read after a newer one leaves the newer cost alone", async () => {
+  const { s, item, admin } = await setup();   // item starts at $10.00
+  const doc = async () => (await s.one("insert into apparel.invoices (vendor, doc_type, file_path, file_name, uploaded_by) values ('Acme', 'invoice', gen_random_uuid()::text, 'f.pdf', $1) returning id", [admin])).id;
+  const apply = async (id, date, cost, extra = {}) => (await s.one("select apparel.apply_invoice_costs($1, $2, $3) n", [id, { vendor: "Acme", invoice_no: String(cost), date, total: "100", setup_fees: "", ...extra }, [{ item_id: item, qty: 4, new_cost: cost }]])).n;
+  const cost = async () => Number((await s.one("select unit_cost from apparel.items where id = $1", [item])).unit_cost);
+  const logged = async (id) => Number((await s.one("select count(*) n from apparel.cost_updates where invoice_id = $1", [id])).n);
+  await s.login(admin);
+
+  const nov = await doc();
+  assert.equal(await apply(nov, "2026-11-10", 12), 1); assert.equal(await cost(), 12);
+  const oct = await doc();
+  assert.equal(await apply(oct, "2026-10-05", 9, { setup_fees: "20" }), 0, "nothing changed");
+  assert.equal(await cost(), 12, "November's cost stays");
+  assert.equal(await logged(oct), 0, "no cost change logged for October");
+  const saved = await s.one("select invoice_date, total, setup_fees, processed_at from apparel.invoices where id = $1", [oct]);
+  assert.equal(Number(saved.setup_fees), 20, "the rest of the invoice is still saved"); assert.equal(Number(saved.total), 100); assert.notEqual(saved.processed_at, null);
+
+  // Same day: the one applied last wins. A later date wins. No date: treated as newest.
+  assert.equal(await apply(await doc(), "2026-11-10", 13), 1); assert.equal(await cost(), 13);
+  assert.equal(await apply(await doc(), "2026-12-01", 14), 1); assert.equal(await cost(), 14);
+  const undated = await doc();
+  assert.equal(await apply(undated, "", 15), 1); assert.equal(await cost(), 15);
+  // That undated invoice counts as the day it was applied (pinned here to Dec 5), so an earlier-dated one leaves it alone.
+  await s.q("update apparel.invoices set processed_at = '2026-12-05 12:00-08' where id = $1", [undated]);
+  assert.equal(await apply(await doc(), "2026-11-20", 8), 0); assert.equal(await cost(), 15);
+
+  // Re-applying the same invoice isn't blocked by its own earlier cost; a hand-set cost never blocks an invoice.
+  assert.equal(await apply(nov, "2026-11-10", 12), 0, "November is older than the newer invoices now");
+  await s.q("update apparel.items set unit_cost = 99 where id = $1", [item]);
+  const jan = await doc();
+  assert.equal(await apply(jan, "2027-01-15", 16), 1); assert.equal(await cost(), 16);
+  assert.equal(await apply(jan, "2027-01-15", 17), 1, "the same invoice again"); assert.equal(await cost(), 17);
+  // A deleted invoice no longer counts.
+  await s.q("delete from apparel.invoices where id = $1", [jan]);
+  assert.equal(await apply(await doc(), "2026-12-15", 18), 1, "only the Dec 5 one is left, and this is newer"); assert.equal(await cost(), 18);
+});
+
 /* ---------------- Low-stock alerts ---------------- */
 
 test("an alert is queued once, when stock crosses the reorder point", async () => {
@@ -354,7 +391,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -379,13 +416,15 @@ test("the old coding reports file run again breaks coding reports, and the check
 });
 
 // Another one: the first packing slip file puts back the receive function that allowed a slip twice.
-test("the old packing slip file run again lets a slip be received twice, and the block file puts the check back", async () => {
+test("the old packing slip file run again undoes both checks, and the two newer files put them back", async () => {
   const { db, s, item, admin } = await setup();
   const blocks = async () => (await s.one("select prosrc like '%repeat_order%' b from pg_proc where proname = 'receive_packing_slip'")).b;
+  const keepsNewer = async () => (await s.one("select prosrc like '%newer invoice%' b from pg_proc where proname = 'apply_invoice_costs'")).b;
   assert.equal(await rerun(db, "20261104120000_packing_slips_and_invoice_costs"), null, "it runs without any error");
-  assert.equal(await blocks(), false);
+  assert.equal(await blocks(), false); assert.equal(await keepsNewer(), false);
   assert.equal(await rerun(db, "20261202120000_block_repeat_packing_slips"), null);
-  assert.equal(await blocks(), true);
+  assert.equal(await rerun(db, "20261202150000_keep_newer_invoice_costs"), null);
+  assert.equal(await blocks(), true); assert.equal(await keepsNewer(), true);
   await s.login(admin);
   const slip = (await s.one("insert into apparel.invoices (vendor, doc_type, file_path, file_name, uploaded_by) values ('Acme', 'packing_slip', 'x', 'f.pdf', $1) returning id", [admin])).id;
   await s.q("select apparel.receive_packing_slip($1, $2, $3)", [slip, { vendor: "Acme" }, [{ item_id: item, qty: 1 }]]);

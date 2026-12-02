@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202184353">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202185743">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1433,6 +1433,7 @@ async function readDocument(doc) {
   }
   aiStatus("");
   if (!!doc.is_test !== S.testMode) return;   // test mode was switched while it read; the document stays saved on its own side
+  const costDates = await loadCostDates(doc.id);
   const radio = document.querySelector(`input[name="aiType"][value="${doc.doc_type === "invoice" ? "invoice" : "packing_slip"}"]`);
   if (radio && !radio.checked) { radio.checked = true; radio.dispatchEvent(new Event("change")); }
   const h = res.header || {};
@@ -1442,7 +1443,7 @@ async function readDocument(doc) {
     doc, type: doc.doc_type === "invoice" ? "invoice" : "packing_slip", detected: h.document_type || null,
     header: { vendor: doc.vendor && doc.vendor !== "Unknown vendor" ? doc.vendor : (h.vendor || doc.vendor), invoice_no: h.invoice_no || "", order_no: h.order_no || "", date: h.date || "",
       total: h.total == null ? "" : cents(h.total), setup_fees: c.setup_total ? cents(c.setup_total) : "" },
-    charges: c, decoOn: true, other_charges: res.other_charges || [], notes: res.notes || "",
+    charges: c, decoOn: true, other_charges: res.other_charges || [], notes: res.notes || "", costDates,
     lines: (res.lines || []).map((l) => {
       const match = l.item_id && inScope(l.item_id) ? l.match : "none";   // a test item outside test mode (or a real one inside it) can't be picked here
       return { ...l, match, item_id: match === "none" ? "" : l.item_id, qty: String(Math.max(0, Math.round(Number(l.qty) || 0))),
@@ -1500,6 +1501,20 @@ function slipReviewHtml(a) {
     <p class="hint"><span id="aiPieces">${plural(pieces, "piece")}</span> on ${plural(active.length, "line")} will be added to inventory. Costs don't change here; the invoice sets them. "Remember" saves the item you chose for that vendor line next time.</p>
     <div class="btn-row"><button class="btn primary big" id="aiConfirm" ${active.length ? "" : "disabled"}>Receive ${plural(pieces, "piece")}</button><button class="btn" id="aiCancel">Cancel</button></div>`;
 }
+// The newest other invoice that set each item's cost, by invoice date (or the day it was applied when it has none).
+// apparel.apply_invoice_costs keeps that cost when this invoice is older; this only lets the review say so first.
+async function loadCostDates(docId) {
+  const { data, error } = await sb.from("cost_updates").select("item_id, invoice:invoices!inner(id, vendor, invoice_no, invoice_date, processed_at)").neq("invoice_id", docId);
+  const m = new Map();
+  if (error) { console.warn("Couldn't load which invoices set the current costs", error); return m; }
+  for (const r of data || []) {
+    const v = r.invoice, date = v.invoice_date || (v.processed_at ? localDate(new Date(v.processed_at)) : "");
+    if (date && !(m.get(r.item_id)?.date >= date)) m.set(r.item_id, { date, label: `${v.vendor}${v.invoice_no ? " #" + v.invoice_no : ""}` });
+  }
+  return m;
+}
+// That newer invoice, when this one is dated before it. An invoice with no date always sets cost.
+const newerInvoice = (a, itemId) => { const d = itemId && a.header.date ? a.costDates?.get(itemId) : null; return d && d.date > a.header.date ? d : null; };
 // Repeated items on one invoice get one cost: the quantity-weighted average.
 function combineInvoiceLines(lines, decoOn) {
   const groups = new Map();
@@ -1520,16 +1535,17 @@ function combineInvoiceLines(lines, decoOn) {
 function invoiceReviewHtml(a) {
   const c = a.charges;
   const rows = a.lines.map((l, i) => {
-    const it = l.item_id ? S.items.find((x) => x.id === l.item_id) : null;
+    const it = l.item_id ? S.items.find((x) => x.id === l.item_id) : null, newer = l.skip ? null : newerInvoice(a, l.item_id);
     const parts = l.base_cost === "" ? `<div class="meta">No garment price was read. Enter the cost.</div>`
       : `<div class="meta">${money(l.base_cost)} garment${a.decoOn && Number(l.decoration_per_unit) ? ` + ${money3(l.decoration_per_unit)} logos` : ""}</div>`;
     return `<tr class="${l.skip ? "skipped" : ""}"><td>${aiLineCell(l, parts)}</td>
       <td class="num">${esc(l.qty)}</td>
-      <td><input type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.new_cost)}" data-i="${i}" data-f="new_cost">${it ? `<div class="meta">now ${money(it.unit_cost)}</div>` : ""}</td>
+      <td><input type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.new_cost)}" data-i="${i}" data-f="new_cost">${it ? `<div class="meta">now ${money(it.unit_cost)}</div>` : ""}${newer ? `<div class="meta"><strong>Stays at ${money(it?.unit_cost)}</strong>: the newer invoice ${esc(newer.label)} of ${esc(fmtDate(newer.date))} set it.</div>` : ""}</td>
       ${aiItemCell(l, i)}${aiChecks(l, i)}</tr>`;
   }).join("");
   const active = a.lines.filter((l) => !l.skip && l.item_id);
   const combined = combineInvoiceLines(active, a.decoOn);
+  const kept = combined.filter((g) => newerInvoice(a, g.item_id)).length, changing = combined.length - kept;
   const repeats = combined.filter((g) => g.lines > 1).map((g) => itemLabel(S.items.find((i) => i.id === g.item_id) || { name: "An item" }));
   const deco = c.decoration.length ? `<div class="nested" style="padding-bottom:12px">
       <label class="check"><input type="checkbox" id="aiDeco" ${a.decoOn ? "checked" : ""}><strong>Add logo charges to item cost</strong></label>
@@ -1554,8 +1570,8 @@ function invoiceReviewHtml(a) {
     </div>
     ${a.other_charges.length ? `<p class="hint">Not in item cost: ${esc(a.other_charges.map((x) => `${x.description} ${money(x.amount)}`).join(", "))}.</p>` : ""}
     <div class="table-wrap"><table class="review"><thead><tr><th>Invoice line</th><th class="num">Billed</th><th>New cost</th><th>Our item</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="5" class="empty">No garment lines were found on this document.</td></tr>`}</tbody></table></div>
-    <p class="hint">Garments ${money(garments)} + logos ${money(c.decoration_total || 0)} + set-up ${money(setupNow)}${other ? ` + other ${money(other)}` : ""} = ${money(sum)}${check}${repeats.length ? ` ${esc(repeats.join(", "))} ${repeats.length === 1 ? "is" : "are"} on more than one line and will get the average cost.` : ""} No stock is added from an invoice.</p>
-    <div class="btn-row"><button class="btn primary big" id="aiConfirm" ${combined.length || setupNow ? "" : "disabled"}>${combined.length ? `Update ${plural(combined.length, "item cost")}` : "Record set-up fees"}</button><button class="btn" id="aiCancel">Cancel</button></div>`;
+    <p class="hint">Garments ${money(garments)} + logos ${money(c.decoration_total || 0)} + set-up ${money(setupNow)}${other ? ` + other ${money(other)}` : ""} = ${money(sum)}${check}${repeats.length ? ` ${esc(repeats.join(", "))} ${repeats.length === 1 ? "is" : "are"} on more than one line and will get the average cost.` : ""}${kept ? ` ${plural(kept, "item")} ${kept === 1 ? "keeps its" : "keep their"} cost from a newer invoice.` : ""} No stock is added from an invoice.</p>
+    <div class="btn-row"><button class="btn primary big" id="aiConfirm" ${combined.length || setupNow ? "" : "disabled"}>${changing ? `Update ${plural(changing, "item cost")}` : combined.length ? "Save invoice" : "Record set-up fees"}</button><button class="btn" id="aiCancel">Cancel</button></div>`;
 }
 $("aiReview").addEventListener("change", (e) => {
   if (!S.ai) return;
@@ -1564,7 +1580,7 @@ $("aiReview").addEventListener("change", (e) => {
     S.ai.lines.forEach((l) => { const c = S.ai.decoOn ? l.landed : l.base_cost; if (c !== "") l.new_cost = c; });
     return renderAiReview();
   }
-  if (e.target.id === "aiHSetup" || e.target.id === "aiHTotal") { syncAiHeader(); return renderAiReview(); }
+  if (e.target.id === "aiHSetup" || e.target.id === "aiHTotal" || e.target.id === "aiHDate") { syncAiHeader(); return renderAiReview(); }
   const el = e.target.closest("[data-i]"); if (!el) return;
   const l = S.ai.lines[Number(el.dataset.i)], f = el.dataset.f;
   if (f === "skip" || f === "remember") l[f] = el.checked;
@@ -1657,7 +1673,8 @@ async function confirmInvoiceCosts() {
   const { data, error } = await sb.rpc("apply_invoice_costs", { p_document_id: a.doc.id, p_header: { vendor, invoice_no: a.header.invoice_no.trim(), date: a.header.date || "", total: totalRaw, setup_fees: setupRaw }, p_lines });
   if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; return fail(error, "Couldn't update the costs"); }
   await saveMatches(lines, vendor);
-  toast(`Updated ${plural(data ?? combined.length, "item cost")}${setup ? `. Set-up fees of ${money(setup)} go to department ${SETUP_FEE_DEPT_CODE}` : ""}`);
+  const changed = data ?? combined.length, keptN = combined.length - changed;
+  toast(`Updated ${plural(changed, "item cost")}${keptN > 0 ? `. ${plural(keptN, "item")} kept the cost from a newer invoice` : ""}${setup ? `. Set-up fees of ${money(setup)} go to department ${SETUP_FEE_DEPT_CODE}` : ""}`);
   const docId = a.doc.id;
   clearAi(); await loadRefs(); window.scrollTo(0, 0);
   if (totalRaw !== "") await openCodingReport(docId);   // coded with the department charges since the last invoice
