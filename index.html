@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202193602">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202194053">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -615,7 +615,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         </div>
         <div class="panel quiet">
           <div class="row">
-            <div class="field narrow"><label for="invoicesType">Show</label><select id="invoicesType"><option value="">All documents</option><option value="packing_slip">Packing slips</option><option value="invoice">Invoices</option><option value="other">Other</option></select></div>
+            <div class="field narrow"><label for="invoicesType">Show</label><select id="invoicesType"><option value="">All documents</option><option value="packing_slip">Packing slips</option><option value="invoice">Invoices</option><option value="other">Other</option><option value="unused">Not used yet</option></select></div>
             <div class="field"><label for="invoicesSearch">Search</label><input id="invoicesSearch" placeholder="Vendor, number or notes" autocomplete="off"></div>
           </div>
           <div class="table-wrap"><table id="invoicesTable"><thead><tr><th>Date</th><th>Type</th><th>Vendor</th><th>Number</th><th class="num">Total</th><th>Done</th><th>Added by</th><th></th></tr></thead><tbody></tbody></table></div>
@@ -687,7 +687,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { db: { schema
    ========================================================= */
 const S = {
   session: null, me: null, role: null,
-  items: [], inventory: [], departments: [], users: [], adminUsers: [], invoices: [], aliases: [], ai: null, coding: null, cropClosed: null,
+  items: [], inventory: [], departments: [], users: [], adminUsers: [], invoices: [], aliases: [], ai: null, aiDoc: null, coding: null, cropClosed: null,
   cart: [], rcvItem: null, scanner: null, lastScan: { code: null, t: 0 },   // cart lines: { item, qty, dept }
   report: null, testMode: false, viewAsCheckout: false, testIds: new Set(), coFor: null, activity: [],
   invSide: false,   // Inventory tab is showing side inventory
@@ -1208,7 +1208,33 @@ async function callFunction(url, payload, name) {
   return body;
 }
 function aiStatus(msg) { const el = $("aiStatus"); el.style.display = msg ? "" : "none"; el.textContent = msg || ""; }
-function clearAi() { S.ai = null; $("aiReview").style.display = "none"; $("aiReview").innerHTML = ""; }
+function clearAi() { S.ai = null; S.aiDoc = null; $("aiReview").style.display = "none"; $("aiReview").innerHTML = ""; }
+// A read that's abandoned shouldn't leave its upload behind in Documents. S.aiDoc is the document on the Receive tab, and
+// fresh means this tab uploaded it to read it (not one opened with Read from Admin, Documents, which is never deleted here).
+// Resolves "delete", "keep" or null (go back).
+function askDiscard(title, fresh) {
+  if (!fresh) return Promise.resolve(confirm(`${title} The document stays under Admin, Documents.`) ? "keep" : null);
+  return new Promise((resolve) => {
+    let done = false; const finish = (v) => { if (done) return; done = true; S.cropClosed = null; resolve(v); };
+    S.cropClosed = () => finish(null);   // closing the box any other way goes back
+    openModal(`<h2>${esc(title)}</h2><p class="hint">Nothing was recorded from the file you uploaded. Delete it, or keep it under Admin, Documents to read or file later.</p>
+      <div class="btn-row"><button class="btn primary" id="adDelete">Delete the file</button><button class="btn" id="adKeep">Keep it in Documents</button><button class="btn" id="adBack">Go back</button></div>`);
+    $("adDelete").addEventListener("click", () => { finish("delete"); closeModal(); });
+    $("adKeep").addEventListener("click", () => { finish("keep"); closeModal(); });
+    $("adBack").addEventListener("click", () => closeModal());
+  });
+}
+// Deletes a document this tab uploaded for a read that was then abandoned. Nothing was recorded from it, so
+// apparel.delete_document has nothing to undo; the check here only makes sure of that before it runs.
+async function deleteUpload(doc) {
+  const cur = S.invoices.find((v) => v.id === doc.id);
+  if (cur && (cur.processed_at || cur.line_count || cur.cost_count)) return;
+  const { error } = await sb.rpc("delete_document", { p_document_id: doc.id });
+  if (error) return fail(error, "Couldn't delete the uploaded file. Delete it under Admin, Documents");
+  const rm = await sb.storage.from(INVOICE_BUCKET).remove([doc.file_path]);
+  if (rm.error) console.warn("Document row deleted but the file was not removed", rm.error);
+  toast("Uploaded file deleted"); await loadInvoices();
+}
 function renderVendorList() {
   const names = [...new Set([...S.invoices.filter(rowInScope).map((v) => v.vendor), ...S.aliases.filter((a) => inScope(a.item_id)).map((a) => a.vendor)])].filter((n) => n && n !== "Unknown vendor").sort();
   $("vendorList").innerHTML = names.map((n) => `<option value="${esc(n)}">`).join("");
@@ -1394,7 +1420,12 @@ async function shrinkPhoto(file) {
 }
 // Saves the file as a document of the chosen type, then reads it. Used by the Read button and the camera button.
 async function startRead(file) {
-  if (S.ai && !confirm("Discard the review that's open and read this one instead? Its file stays saved under Admin, Documents.")) return;
+  if (S.aiDoc) {
+    const old = S.aiDoc, choice = await askDiscard(S.ai ? "Discard the review that's open and read this one instead?" : "Read this one instead of the one that couldn't be read?", old.fresh);
+    if (!choice) return;
+    if (S.aiDoc === old) clearAi();
+    if (choice === "delete") await deleteUpload(old.doc);
+  }
   const btns = [$("aiReadBtn"), $("aiCameraBtn")]; btns.forEach((b) => (b.disabled = true));
   aiStatus("Getting it ready…");
   const crop = await cropToPage(file);
@@ -1403,7 +1434,7 @@ async function startRead(file) {
   file = choice || await shrinkPhoto(file);
   aiStatus("Uploading…");
   const doc = await createInvoice({ file, vendor: $("aiVendor").value.trim() || "Unknown vendor", doc_type: aiType() });
-  if (doc) { $("aiFile").value = ""; $("aiVendor").value = ""; await readDocument(doc); }
+  if (doc) { $("aiFile").value = ""; $("aiVendor").value = ""; await readDocument(doc, true); }
   else aiStatus("");
   btns.forEach((b) => (b.disabled = false));
 }
@@ -1413,23 +1444,25 @@ $("aiReadBtn").addEventListener("click", () => {
 });
 $("aiCameraBtn").addEventListener("click", () => $("aiCamera").click());
 $("aiCamera").addEventListener("change", (e) => { const file = e.target.files[0]; e.target.value = ""; if (file) startRead(file); });
-async function readDocument(doc) {
+async function readDocument(doc, fresh = false) {
   const kind = doc.doc_type === "invoice" ? "invoice" : "packing slip";
   clearAi();
+  const mine = S.aiDoc = { doc, fresh };
   aiStatus(`Reading the ${kind}… this usually takes 20–60 seconds.`);
   let res;
   try { res = await callFunction(INVOICE_EXTRACT_URL, { invoice_id: doc.id, include_test: S.testMode }, "invoice-extract"); }
   catch (e) {
     aiStatus("");
     $("aiReview").style.display = "";
-    $("aiReview").innerHTML = `<p class="hint">Couldn't read the ${kind}: ${esc(e.message)}<br>The file is saved under Admin, Documents, so nothing is lost.</p>
-      <div class="btn-row"><button class="btn" id="aiRetry">Try again</button><button class="btn" id="aiDismiss">Dismiss</button></div>`;
-    $("aiRetry").addEventListener("click", () => readDocument(doc));
+    $("aiReview").innerHTML = `<p class="hint">Couldn't read the ${kind}: ${esc(e.message)}<br>${fresh ? "Nothing was recorded. Try again, or delete the file you uploaded, or keep it under Admin, Documents to read or file later." : "The document stays under Admin, Documents, so nothing is lost."}</p>
+      <div class="btn-row"><button class="btn" id="aiRetry">Try again</button>${fresh ? `<button class="btn" id="aiDelete">Delete the file</button><button class="btn" id="aiDismiss">Keep it in Documents</button>` : `<button class="btn" id="aiDismiss">Dismiss</button>`}</div>`;
+    $("aiRetry").addEventListener("click", () => readDocument(doc, fresh));
     $("aiDismiss").addEventListener("click", clearAi);
+    if (fresh) $("aiDelete").addEventListener("click", async () => { clearAi(); await deleteUpload(doc); });
     return;
   }
   aiStatus("");
-  if (!!doc.is_test !== S.testMode) return;   // test mode was switched while it read; the document stays saved on its own side
+  if (!!doc.is_test !== S.testMode || S.aiDoc !== mine) return;   // test mode was switched, or another read started, while it read; the document stays saved
   const costDates = await loadCostDates(doc.id);
   const radio = document.querySelector(`input[name="aiType"][value="${doc.doc_type === "invoice" ? "invoice" : "packing_slip"}"]`);
   if (radio && !radio.checked) { radio.checked = true; radio.dispatchEvent(new Event("change")); }
@@ -1475,7 +1508,11 @@ function renderAiReview() {
   $("aiReview").innerHTML = a.type === "invoice" ? invoiceReviewHtml(a) : slipReviewHtml(a);
   if (a.saving) $("aiConfirm").disabled = true;   // redrawn while a save is under way
   $("aiConfirm").addEventListener("click", a.type === "invoice" ? confirmInvoiceCosts : confirmSlipReceive);
-  $("aiCancel").addEventListener("click", () => { if (confirm("Discard this review? The file stays saved under Admin, Documents.")) clearAi(); });
+  $("aiCancel").addEventListener("click", async () => {
+    const cur = S.aiDoc, choice = await askDiscard("Discard this review?", !!cur?.fresh);
+    if (!choice || S.aiDoc !== cur) return;
+    clearAi(); if (choice === "delete") await deleteUpload(cur.doc);
+  });
   if ($("aiSwitch")) $("aiSwitch").addEventListener("click", (e) => { syncAiHeader(); S.ai.type = e.target.dataset.to; renderAiReview(); });
 }
 const slipPieces = (a) => a.lines.filter((l) => !l.skip).reduce((t, l) => t + (/^\d+$/.test(String(l.qty).trim()) ? parseInt(l.qty) : 0), 0);
@@ -1794,11 +1831,14 @@ function docDone(v) {
   }
   return v.line_count ? `Attached to ${plural(v.line_count, "receive line")}` : "";
 }
+// A packing slip or invoice that hasn't been received or applied and has nothing recorded against it: often a read that
+// was left part way. Shown under Show, Not used yet, so they can be read or deleted.
+const docUnused = (v) => (v.doc_type === "packing_slip" || v.doc_type === "invoice") && !v.processed_at && !v.line_count && !v.cost_count && !v.has_report && !Number(v.setup_fees);
 function renderInvoices() {
   const q = $("invoicesSearch").value.trim().toLowerCase(), type = $("invoicesType").value;
   const byName = (uid) => (S.users.find((u) => u.user_id === uid) || {}).display_name || (uid === S.session.user.id ? (S.me.display_name || "you") : "—");
   const scoped = S.invoices.filter(rowInScope);
-  const rows = scoped.filter((v) => (!type || v.doc_type === type) && (!q || `${v.vendor} ${v.invoice_no || ""} ${v.order_no || ""} ${v.notes || ""} ${v.file_name}`.toLowerCase().includes(q)));
+  const rows = scoped.filter((v) => (!type || (type === "unused" ? docUnused(v) : v.doc_type === type)) && (!q || `${v.vendor} ${v.invoice_no || ""} ${v.order_no || ""} ${v.notes || ""} ${v.file_name}`.toLowerCase().includes(q)));
   const tb = $("invoicesTable").querySelector("tbody");
   tb.innerHTML = rows.length ? rows.map((v) => {
     const canRead = (v.doc_type === "packing_slip" || v.doc_type === "invoice") && !v.processed_at;
@@ -1830,6 +1870,12 @@ $("invoicesTable").addEventListener("click", async (e) => {
   const rp = e.target.closest("[data-ireport]"); if (rp) return openCodingReport(rp.dataset.ireport);
   if (rd) {
     const v = S.invoices.find((x) => x.id === rd.dataset.iread);
+    if (S.aiDoc && S.aiDoc.doc.id !== v.id) {
+      const old = S.aiDoc, choice = await askDiscard(S.ai ? "Discard the review that's open on Receive and read this one instead?" : "Read this one instead of the one that couldn't be read?", old.fresh);
+      if (!choice) return;
+      if (S.aiDoc === old) clearAi();
+      if (choice === "delete") await deleteUpload(old.doc);
+    }
     const radio = document.querySelector(`input[name="aiType"][value="${v.doc_type}"]`); if (radio) { radio.checked = true; radio.dispatchEvent(new Event("change")); }
     await showView("receive");
     return readDocument(v);
@@ -2363,7 +2409,7 @@ async function setTestMode(on) {
   try { if (S.testMode) sessionStorage.setItem(TEST_MODE_KEY, "1"); else sessionStorage.removeItem(TEST_MODE_KEY); } catch (_) {}
   if (!S.testMode && S.viewAsCheckout) return setViewAs(false, false);   // viewing as Check Out only happens in test mode
   // Nothing carries over, so a cart, half-done receive or report from one side can't be finished on the other.
-  S.cart = []; S.coFor = null; S.rcvItem = null; S.ai = null; S.report = null;
+  S.cart = []; S.coFor = null; S.rcvItem = null; S.ai = null; S.aiDoc = null; S.report = null;
   $("pickArea").style.display = "none"; $("rcvList").style.display = "none";
   $("rcvSearch").value = ""; $("rcvChosen").textContent = ""; $("rcvCost").value = ""; $("confirmReceiveBtn").disabled = true;
   $("aiReview").style.display = "none"; $("aiReview").innerHTML = "";
@@ -2383,7 +2429,7 @@ async function setViewAs(on, keepTest = true) {
     if (S.viewAsCheckout) sessionStorage.setItem(VIEW_AS_KEY, "1"); else sessionStorage.removeItem(VIEW_AS_KEY);
     if (S.testMode) sessionStorage.setItem(TEST_MODE_KEY, "1"); else sessionStorage.removeItem(TEST_MODE_KEY);
   } catch (_) {}
-  S.cart = []; S.coFor = null; S.rcvItem = null; S.ai = null; S.report = null;
+  S.cart = []; S.coFor = null; S.rcvItem = null; S.ai = null; S.aiDoc = null; S.report = null;
   $("pickArea").style.display = "none";
   applyRole();
   await loadRefs(); populateReportDepts();
