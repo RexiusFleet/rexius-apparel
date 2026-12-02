@@ -126,6 +126,42 @@ test("an inactive user's check out is refused by row-level security, without say
   await s.as(gone, async () => assert.match(await s.fails(() => s.q("insert into apparel.transactions (type, item_id, qty_change, department_id, performed_by) values ('checkout', $1, -5, $2, $3)", [item, dept20, gone])), /row-level security/));
 });
 
+test("a check out goes only on an active department, a test one for test items and a real one for real items", async () => {
+  const { s, item, admin, pat, dept10, dept20, tx, onHand } = await setup();
+  await tx("receive", 10);
+  const testItem = (await s.one("insert into apparel.items (sku, name, size, unit_cost, is_test) values ('TEST-X', 'Test Product', 'X', 1, true) returning id")).id;
+  await tx("receive", 10, { item_id: testItem });
+  const testDept = (await s.one("select id from apparel.departments where is_test and code = 'TEST'")).id;   // added by the test mode SQL
+  const oldDept = (await s.one("insert into apparel.departments (name, code, active) values ('Old Yard', '21', false) returning id")).id;
+  const out = (rows) => s.q("insert into apparel.transactions (type, item_id, qty_change, department_id, performed_by) values " +
+    rows.map((_, i) => `('checkout', $${i * 4 + 1}, $${i * 4 + 2}, $${i * 4 + 3}, $${i * 4 + 4})`).join(", "), rows.flat());
+  await s.as(pat, async () => {
+    assert.match(await s.fails(() => out([[item, -1, oldDept, pat]])), /Department 21 \(Old Yard\) is inactive/);
+    assert.match(await s.fails(() => out([[item, -1, testDept, pat]])), /TEST \(Test Department\) is a test department, so only test items/);
+    assert.match(await s.fails(() => out([[testItem, -1, dept20, pat]])), /Test items can only be charged to a test department, not 20 \(Yard\)/);
+    // One bad line refuses the whole check out.
+    assert.match(await s.fails(() => out([[item, -1, dept20, pat], [item, -1, oldDept, pat]])), /inactive/);
+  });
+  assert.equal(await onHand(), 10, "nothing was recorded");
+  await s.as(pat, () => out([[item, -1, dept20, pat], [testItem, -1, testDept, pat]]));
+  assert.equal(await onHand(), 9);
+  await s.as(admin, async () => assert.match(await s.fails(() => out([[item, -1, oldDept, pat]])), /inactive/, "admins too"));
+
+  // Editing: moving onto an inactive department is refused; a check out whose department went inactive can still have its notes changed.
+  const t = (await s.one("select id from apparel.transactions where type = 'checkout' and item_id = $1", [item])).id;
+  await s.as(admin, async () => {
+    assert.match(await s.fails(() => s.q("update apparel.transactions set department_id = $2 where id = $1", [t, oldDept])), /inactive/);
+    await s.q("update apparel.transactions set department_id = $2 where id = $1", [t, dept10]);
+  });
+  await s.q("update apparel.departments set active = false where id = $1", [dept10]);
+  await s.as(admin, () => s.q("update apparel.transactions set notes = 'for Sam', performed_by = $2, department_id = $3 where id = $1", [t, pat, dept10]));
+  assert.equal((await s.one("select notes from apparel.transactions where id = $1", [t])).notes, "for Sam");
+
+  // The SQL Editor isn't checked.
+  await tx("checkout", -1, { department_id: oldDept });
+  assert.equal(await onHand(), 8);
+});
+
 /* ---------------- Cost ---------------- */
 
 test("a check out is charged at the item's cost at that moment, whatever the request sends", async () => {
@@ -598,7 +634,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
