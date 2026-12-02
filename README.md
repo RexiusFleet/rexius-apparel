@@ -31,6 +31,7 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in both Ed
 - `supabase/migrations/20261127120000_checkout_cost_from_database.sql` — the database sets every check out's cost (the item's cost at that moment) and time, whatever the request sends, so nobody signed in can record a check out at their own cost or date. Receives, adjustments and rows added in the SQL Editor are unchanged. Run once, the same way; nothing to deploy or push, and safe to re-run.
 - `supabase/migrations/20261202210000_split_checkouts_across_coding_reports.sql` — invoice coding reports split the check out at the edge across invoices (see "Invoice coding reports" below): the `apparel.coding_report_lines` table (how much of each check out each report charged), check outs already on a report moved into it whole, and new `apparel.coding_report()` and `apparel.delete_document()`. `transactions.report_id` is emptied and no longer used. Run once, the same way, before pushing the page; safe to re-run, and running it again is the repair if an older coding report file is ever run again.
 - `supabase/migrations/20261202230000_lock_coded_invoice_figures.sql` — an invoice with a saved coding report can't have its total, set-up fees or type changed until the report is deleted (a trigger on `apparel.invoices`). Its check query at the bottom lists any invoice already out of step with its saved report. Run once, the same way, before pushing the page; safe to re-run.
+- `supabase/migrations/20261203120000_no_checkout_below_zero.sql` — a check out can't take an item below zero (a trigger on `apparel.transactions`; see "Never more than on hand" below). Its optional query at the bottom lists items already below zero. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261118150000_drop_employees.sql` — deletes the `apparel.employees` table and `employee_id` on check outs, once check outs went by department. Can't be undone; safe to re-run.
 - `supabase/migrations/20261102210000_low_stock_alerts.sql` — low-stock emails: the `apparel.low_stock_alerts` queue, the triggers on `apparel.transactions` that fill it when a stock change takes an item down to its reorder point, and the claim function the email function uses. Turns on the `pg_net` extension. See "Low-stock emails" below. Run once, the same way.
 - `supabase/migrations/20261103120000_reorder_points_10.sql` — sets the reorder point of every item to 10, except ball caps and test items, which keep theirs. Changing a reorder point never sends a low-stock email. Run once, the same way; safe to re-run.
@@ -382,6 +383,20 @@ Setup, once, in this order:
 3. Push `index.html` to `main`.
 4. Under **Admin → Users**, give everyone a department with the **Department** button, yourself included.
 5. Run `supabase/migrations/20261118150000_drop_employees.sql` in the SQL Editor to delete the old employees. This can't be undone.
+
+### Never more than on hand
+
+A check out can't take an item below zero.
+
+- **Adding.** Scanning, picking or tapping **+** stops at what's on hand, with a message saying how many there are. Every line of the same item counts together, whatever department it's charged to, and overflow counts as on hand.
+- **When counts change meanwhile.** If someone else checks the same item out first, the line shows *only N on hand* in orange, a note above **Confirm checkout** names the item, and Confirm stays off until the quantity is lowered or the line removed.
+- **The database checks too.** Whatever the page shows, the database refuses a check out that would take an item below zero, so two people can't both take the last one. The whole check out is refused, nothing is recorded, the message names the item, and the page fetches fresh counts so the short line shows.
+- **The count is wrong.** If someone has the item in hand but the app says there are none, the count is off: an admin fixes it with **Adjust count** on Inventory, and the check out then goes through.
+- **Not checked.** Rows added in the SQL Editor (no login), receives, adjustments and undoing or deleting a receive. An item can still go below zero those ways; the check query at the bottom of the SQL file lists any that have.
+
+How it works: `apparel.tx_checkout_stock()`, a trigger before each new transaction. For a signed-in app user's check out it waits its turn on that item, adds up the item's stock (including earlier lines of the same save) and raises an error if the check out would leave less than zero.
+
+Setup, once, in this order: run `supabase/migrations/20261203120000_no_checkout_below_zero.sql` in the SQL Editor, then push `index.html`.
 
 ## Colours
 

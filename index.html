@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202204233">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202212443">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -459,6 +459,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         <div class="field"><label for="coNotes">Notes (optional)</label><input id="coNotes" placeholder="e.g. replacement for torn vest"></div>
         <div id="coSummary" style="display:none"></div>
         <div class="summary"><span id="cartCount">0 items</span><span id="cartValue" class="admin-only">$0.00</span></div>
+        <p class="callout" id="stockHint" style="display:none"></p>
         <button class="btn primary big block" id="confirmCheckoutBtn" disabled>Confirm checkout</button>
       </div>
     </section>
@@ -962,8 +963,19 @@ function defaultDeptId() {
   if (mine && usable.some((d) => d.id === mine)) return mine;
   return S.testMode && usable.length ? usable[0].id : "";
 }
+// A check out can't take an item below zero (the database refuses it too, apparel.tx_checkout_stock).
+// Every line of the same item counts together, whatever department it's on.
+const inCart = (itemId) => S.cart.reduce((a, l) => a + (l.item.id === itemId ? l.qty : 0), 0);
+const countOffHint = () => isAdmin() ? "If you have it in hand, the count is off: fix it with Adjust count on Inventory." : "If you have it in hand, the count is off: ask an admin to fix it.";
+function noMoreOnHand(it) {
+  const oh = Math.max(0, onHandOf(it.id)), n = inCart(it.id);
+  if (n < oh) return false;
+  toast(`${oh ? `Only ${oh} ${itemLabel(it)} on hand${n ? ", all in the cart already" : ""}.` : `No ${itemLabel(it)} on hand.`} ${countOffHint()}`, true);
+  return true;
+}
 function addToCart(it) {
   if (S.savingCheckout) return toast("Still saving the last check out. Add it again in a moment.", true);   // it would be cleared with the cart, unrecorded
+  if (noMoreOnHand(it)) return;
   const dept = defaultDeptId();
   const line = S.cart.find((l) => l.item.id === it.id && l.dept === dept);   // a line moved to another department is left alone
   if (line) line.qty += 1; else S.cart.push({ item: it, qty: 1, dept });
@@ -978,9 +990,9 @@ function renderCart() {
   else {
     el.innerHTML = "";
     S.cart.forEach((l, idx) => {
-      const oh = onHandOf(l.item.id), wanted = S.cart.reduce((a, x) => a + (x.item.id === l.item.id ? x.qty : 0), 0);   // across every line of this item
+      const oh = onHandOf(l.item.id), wanted = inCart(l.item.id);   // across every line of this item
       const d = document.createElement("div"); d.className = "cart-line";
-      d.innerHTML = `<div><div class="name">${esc(itemLabel(l.item))}</div><div class="meta">${esc(l.item.sku)}${isAdmin() ? ` · ${money(l.item.unit_cost)} each` : ""} · ${oh} on hand${wanted > oh ? ' · <span style="color:var(--orange);font-weight:600">more than on hand</span>' : ""}</div><button class="remove" data-i="${idx}">Remove</button></div>
+      d.innerHTML = `<div><div class="name">${esc(itemLabel(l.item))}</div><div class="meta">${esc(l.item.sku)}${isAdmin() ? ` · ${money(l.item.unit_cost)} each` : ""} · ${wanted > oh ? `<span style="color:var(--orange);font-weight:600">only ${Math.max(0, oh)} on hand</span>` : `${oh} on hand`}</div><button class="remove" data-i="${idx}">Remove</button></div>
         <div class="qty"><button data-i="${idx}" data-d="-1" aria-label="Less">−</button><input type="number" min="1" value="${l.qty}" data-i="${idx}" inputmode="numeric" aria-label="Quantity"><button data-i="${idx}" data-d="1" aria-label="More">+</button></div>
         <div class="line-dept"><label for="lineDept${idx}">Charge to</label><select id="lineDept${idx}" data-i="${idx}"${l.dept ? "" : ' class="unset"'}>${deptOpts(l.dept)}</select></div>`;
       el.appendChild(d);
@@ -990,7 +1002,10 @@ function renderCart() {
   const value = S.cart.reduce((a, l) => a + l.qty * Number(l.item.unit_cost || 0), 0);
   $("cartCount").textContent = `${count} item${count === 1 ? "" : "s"}`;
   $("cartValue").textContent = money(value);
-  $("confirmCheckoutBtn").disabled = S.savingCheckout || !(S.cart.length && S.cart.every((l) => l.dept));
+  const short = [...new Map(S.cart.map((l) => [l.item.id, l.item])).values()].filter((it) => inCart(it.id) > onHandOf(it.id));
+  $("stockHint").style.display = short.length ? "" : "none";
+  $("stockHint").textContent = short.length ? `More than on hand: ${short.map((it) => `${itemLabel(it)} (only ${Math.max(0, onHandOf(it.id))})`).join(", ")}. Lower the quantity or remove it to confirm. ${countOffHint()}` : "";
+  $("confirmCheckoutBtn").disabled = S.savingCheckout || short.length > 0 || !(S.cart.length && S.cart.every((l) => l.dept));
   renderDeptHint(); renderCheckoutSummary();
 }
 // The check out, item by item under the department each is charged to. Used at the bottom of
@@ -1055,6 +1070,7 @@ $("cartLines").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b || S.savingCheckout) return;
   const i = Number(b.dataset.i);
   if (b.classList.contains("remove")) S.cart.splice(i, 1);
+  else if (Number(b.dataset.d) > 0 && noMoreOnHand(S.cart[i].item)) return;
   else { S.cart[i].qty = Math.max(1, S.cart[i].qty + Number(b.dataset.d)); }
   renderCart();
 });
@@ -1082,6 +1098,7 @@ function renderUserDeptSelect() {
 $("confirmCheckoutBtn").addEventListener("click", async () => {
   if (!S.cart.length || S.savingCheckout) return;
   if (S.cart.some((l) => !l.dept)) return toast("Choose a department for every item.", true);
+  if (S.cart.some((l) => inCart(l.item.id) > onHandOf(l.item.id))) return toast("Some items are more than on hand. Lower the quantity or remove them first.", true);
   const btn = $("confirmCheckoutBtn"); btn.disabled = true;
   // What is sent is fixed here, and the confirmation is drawn from it, so it can only show what was recorded. The cart is locked until the reply.
   S.savingCheckout = true;
@@ -1095,7 +1112,12 @@ $("confirmCheckoutBtn").addEventListener("click", async () => {
   let error;
   try { ({ error } = await sb.from("transactions").insert(rows)); } catch (e) { error = e; }
   S.savingCheckout = false;
-  if (error) { renderCart(); return fail(error, "Checkout failed"); }
+  if (error) {
+    fail(error, "Checkout failed");
+    // Someone else may have taken some meanwhile: fresh counts show which line is now short.
+    if (error.code === "23514") await refreshInventory(); else renderCart();
+    return;
+  }
   const n = done.reduce((a, l) => a + l.qty, 0), total = done.reduce((a, l) => a + l.qty * Number(l.item.unit_cost || 0), 0);
   S.cart = []; S.coFor = null; $("coNotes").value = ""; renderCoFor();
   await refreshInventory(); renderCart(); window.scrollTo(0, 0);
