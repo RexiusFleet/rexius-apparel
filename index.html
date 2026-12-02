@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261129081830">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202172612">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2539,17 +2539,42 @@ function renderDepts() {
   const tb = $("deptTable").querySelector("tbody");
   tb.innerHTML = S.departments.length ? S.departments.map((d) => `<tr><td>${esc(d.code || "")}</td><td>${esc(d.name)}</td><td><span class="pill ${d.active ? "ok" : "off"}">${d.active ? "Active" : "Inactive"}</span>${d.is_test ? ' <span class="pill test">Test</span>' : ""}</td><td class="actions"><button class="btn small" data-dedit="${d.id}">Rename</button><button class="btn small" data-dtoggle="${d.id}">${d.active ? "Deactivate" : "Reactivate"}</button>${d.active ? "" : `<button class="btn small danger" data-ddelete="${d.id}">Delete</button>`}</td></tr>`).join("") : `<tr><td colspan="4" class="empty">No departments yet.</td></tr>`;
 }
+const DEPT_TAKEN = "A department with that name or code already exists.";   // names and codes are both unique
 $("addDeptBtn").addEventListener("click", async () => {
+  const btn = $("addDeptBtn"); if (btn.disabled) return;   // a second tap while saving would add it twice, or fail as a duplicate
   const name = $("deptName").value.trim(); if (!name) return toast("Enter a department name.", true);
   const row = { name, code: $("deptCode").value.trim() || null }; if (S.testMode) row.is_test = true;
-  const { error } = await sb.from("departments").insert(row);
-  if (error) return fail(error, error.code === "23505" ? "That department already exists" : "Couldn't add department");
-  $("deptName").value = ""; $("deptCode").value = ""; toast(S.testMode ? "Test department added" : "Department added"); await loadRefs();
+  btn.disabled = true;
+  try {
+    const { error } = await sb.from("departments").insert(row);
+    if (error) return error.code === "23505" ? toast(DEPT_TAKEN, true) : fail(error, "Couldn't add department");
+    $("deptName").value = ""; $("deptCode").value = ""; toast(S.testMode ? "Test department added" : "Department added"); await loadRefs();
+  } finally { btn.disabled = false; }
 });
+// Name and code in one dialog, so cancelling can't save one and wipe the other (the code-10 department carries the set-up fees).
+function openRenameDept(d) {
+  const feeDept = String(d.code || "").trim() === SETUP_FEE_DEPT_CODE;
+  openModal(`<h2>Rename department</h2>
+    <div class="field"><label for="rdName">Name</label><input id="rdName" value="${esc(d.name)}"></div>
+    <div class="field"><label for="rdCode">Code (optional)</label><input id="rdCode" value="${esc(d.code || "")}" placeholder="e.g. 410"></div>
+    ${feeDept ? `<p class="hint">Vendor set-up fees and the balance to each invoice total are charged to the department with code ${SETUP_FEE_DEPT_CODE}. Change this code and they'll have no department until another one gets code ${SETUP_FEE_DEPT_CODE}.</p>` : ""}
+    <div class="btn-row"><button class="btn primary" id="rdSave">Save</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
+  $("rdName").focus();
+  $("rdSave").addEventListener("click", async () => {
+    const btn = $("rdSave"); if (btn.disabled) return;
+    const name = $("rdName").value.trim(), code = $("rdCode").value.trim() || null;
+    if (!name) return toast("Enter a department name.", true);
+    if (name === d.name && code === (d.code || null)) return closeModal();
+    btn.disabled = true;
+    const { error } = await sb.from("departments").update({ name, code }).eq("id", d.id);
+    if (error) { btn.disabled = false; return error.code === "23505" ? toast(DEPT_TAKEN, true) : fail(error, "Couldn't save the department"); }
+    closeModal(); toast("Department saved"); await loadRefs();
+  });
+}
 $("deptTable").addEventListener("click", async (e) => {
   const ed = e.target.closest("[data-dedit]"), tg = e.target.closest("[data-dtoggle]"), dl = e.target.closest("[data-ddelete]");
   if (dl) return deleteRecord("department", dl.dataset.ddelete);
-  if (ed) { const d = S.departments.find((x) => x.id === ed.dataset.dedit); const name = prompt("Department name", d.name); if (name === null) return; const code = prompt("Code (leave blank for none)", d.code || ""); const { error } = await sb.from("departments").update({ name: name.trim(), code: (code || "").trim() || null }).eq("id", d.id); if (error) return fail(error, "Couldn't update"); toast("Department saved"); await loadRefs(); }
+  if (ed) return openRenameDept(S.departments.find((x) => x.id === ed.dataset.dedit));
   if (tg) { const d = S.departments.find((x) => x.id === tg.dataset.dtoggle); const { error } = await sb.from("departments").update({ active: !d.active }).eq("id", d.id); if (error) return fail(error, "Couldn't update"); await loadRefs(); }
 });
 

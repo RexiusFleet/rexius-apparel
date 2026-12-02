@@ -150,7 +150,7 @@ The anon key is safe to publish: it only grants what the row-level security poli
 
 In the app, Admin tab:
 
-1. **Departments** — add each department that gets charged back.
+1. **Departments** — add each department that gets charged back. **Rename** changes the name and code together in one box, and Cancel changes nothing. Names and codes must each be unique, and a name can't be blank. The box for the department with code `10` warns that changing its code takes the set-up fees away from it (see *Set-up fees in the chargeback report*).
 2. **Items** — use "Add one item per colour and size" for each product (e.g. name "Hi-Vis Class 2 Vest", prefix `HV-VEST-C2`, colours `Lime, Orange`, sizes `S, M, L, XL, 2XL, 3XL`). Leave colours blank for a product that only comes in one. Set the unit cost and reorder threshold.
 3. **Users** — give each person a department (the **Department** button), so check out fills it in for them.
 4. **Print labels** — print a QR label for each item. **Set all to 1** fills in one of each, which is also the quick way to reprint a full set when labels get worn (Avery 5160, 30 per sheet, print at 100% with no scaling). Each label shows the item name in large bold type, the size large under it with the colour smaller beside it, and the SKU small at the bottom.
