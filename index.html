@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202212443">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202215825">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -834,6 +834,10 @@ async function refreshInventory() {
   S.inventory = data; renderInventory(); updateLowBadge(); renderCart();
 }
 const onHandOf = (itemId) => (S.inventory.find((i) => i.id === itemId) || {}).on_hand ?? 0;
+// A cart line's cost: what the database recorded once it's saved (l.cost), until then the latest known.
+const lineCost = (l) => l.cost ?? costOf(l.item.id);
+// An item's cost as of the last inventory refresh, which is fresher than the item list loaded at sign-in.
+const costOf = (itemId) => Number((S.inventory.find((i) => i.id === itemId) || S.items.find((i) => i.id === itemId) || {}).unit_cost || 0);
 // Narrows a transactions query to the current side: only test items' rows in test mode, none of them otherwise. Null when nothing can match.
 function scopeToMode(q) {
   const ids = [...S.testIds];
@@ -857,6 +861,7 @@ async function showView(name) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
   if (name === "inventory") { await refreshInventory(); loadActivity(); }
+  if (name === "checkout" && S.me) refreshInventory();   // fresh counts and prices for the cart
   if (name === "reports") { populateReportDepts(); if (!$("repFrom").value) setRange("month"); }
   if (name === "admin" && isAdmin()) { renderAdminItems(); renderDepts(); renderLabelPicker(); loadUsers(); loadInvoices(); loadAliases(); }
   window.scrollTo(0, 0);
@@ -992,14 +997,14 @@ function renderCart() {
     S.cart.forEach((l, idx) => {
       const oh = onHandOf(l.item.id), wanted = inCart(l.item.id);   // across every line of this item
       const d = document.createElement("div"); d.className = "cart-line";
-      d.innerHTML = `<div><div class="name">${esc(itemLabel(l.item))}</div><div class="meta">${esc(l.item.sku)}${isAdmin() ? ` · ${money(l.item.unit_cost)} each` : ""} · ${wanted > oh ? `<span style="color:var(--orange);font-weight:600">only ${Math.max(0, oh)} on hand</span>` : `${oh} on hand`}</div><button class="remove" data-i="${idx}">Remove</button></div>
+      d.innerHTML = `<div><div class="name">${esc(itemLabel(l.item))}</div><div class="meta">${esc(l.item.sku)}${isAdmin() ? ` · ${money(lineCost(l))} each` : ""} · ${wanted > oh ? `<span style="color:var(--orange);font-weight:600">only ${Math.max(0, oh)} on hand</span>` : `${oh} on hand`}</div><button class="remove" data-i="${idx}">Remove</button></div>
         <div class="qty"><button data-i="${idx}" data-d="-1" aria-label="Less">−</button><input type="number" min="1" value="${l.qty}" data-i="${idx}" inputmode="numeric" aria-label="Quantity"><button data-i="${idx}" data-d="1" aria-label="More">+</button></div>
         <div class="line-dept"><label for="lineDept${idx}">Charge to</label><select id="lineDept${idx}" data-i="${idx}"${l.dept ? "" : ' class="unset"'}>${deptOpts(l.dept)}</select></div>`;
       el.appendChild(d);
     });
   }
   const count = S.cart.reduce((a, l) => a + l.qty, 0);
-  const value = S.cart.reduce((a, l) => a + l.qty * Number(l.item.unit_cost || 0), 0);
+  const value = S.cart.reduce((a, l) => a + l.qty * lineCost(l), 0);
   $("cartCount").textContent = `${count} item${count === 1 ? "" : "s"}`;
   $("cartValue").textContent = money(value);
   const short = [...new Map(S.cart.map((l) => [l.item.id, l.item])).values()].filter((it) => inCart(it.id) > onHandOf(it.id));
@@ -1016,7 +1021,7 @@ function checkoutSummaryHtml(lines) {
   groups.sort((a, b) => (!a.dept - !b.dept) || byDeptCode(S.departments.find((d) => d.id === a.dept) || {}, S.departments.find((d) => d.id === b.dept) || {}));
   return groups.map((g) => {
     const d = S.departments.find((x) => x.id === g.dept), n = g.lines.reduce((a, l) => a + l.qty, 0);
-    const cost = g.lines.reduce((a, l) => a + l.qty * Number(l.item.unit_cost || 0), 0);
+    const cost = g.lines.reduce((a, l) => a + l.qty * lineCost(l), 0);
     return `<div class="co-sum-group"><div class="co-sum-dept${d ? "" : " unset"}"><span>${d ? "Charged to " + esc(deptLabel(d)) : "No department chosen yet"}</span>${isAdmin() ? `<span>${money(cost)}</span>` : `<span class="sub">${n} item${n === 1 ? "" : "s"}</span>`}</div>
       ${g.lines.map((l) => `<div class="co-sum-line"><span>${esc(itemLabel(l.item))}</span><span class="q">× ${l.qty}</span></div>`).join("")}</div>`;
   }).join("");
@@ -1109,8 +1114,9 @@ $("confirmCheckoutBtn").addEventListener("click", async () => {
     department_id: l.dept, performed_by: forId,
     notes: notes || null
   }));
-  let error;
-  try { ({ error } = await sb.from("transactions").insert(rows)); } catch (e) { error = e; }
+  let error, saved;
+  // The rows come back with the cost the database charged, so the note below shows what was recorded.
+  try { ({ data: saved, error } = await sb.from("transactions").insert(rows).select("item_id, department_id, unit_cost")); } catch (e) { error = e; }
   S.savingCheckout = false;
   if (error) {
     fail(error, "Checkout failed");
@@ -1118,7 +1124,9 @@ $("confirmCheckoutBtn").addEventListener("click", async () => {
     if (error.code === "23514") await refreshInventory(); else renderCart();
     return;
   }
-  const n = done.reduce((a, l) => a + l.qty, 0), total = done.reduce((a, l) => a + l.qty * Number(l.item.unit_cost || 0), 0);
+  // One line per item and department, so that pair finds each line's row.
+  done.forEach((l) => { const r = (saved || []).find((x) => x.item_id === l.item.id && x.department_id === l.dept); if (r) l.cost = Number(r.unit_cost || 0); });
+  const n = done.reduce((a, l) => a + l.qty, 0), total = done.reduce((a, l) => a + l.qty * lineCost(l), 0);
   S.cart = []; S.coFor = null; $("coNotes").value = ""; renderCoFor();
   await refreshInventory(); renderCart(); window.scrollTo(0, 0);
   // Stays until closed, so there's no doubt it went through.
@@ -2988,6 +2996,8 @@ async function checkForUpdate() {
 }
 $("updateReloadBtn").addEventListener("click", reloadToNewVersion);
 document.addEventListener("visibilitychange", checkForUpdate);
+// Back in the app with items in the cart: fresh counts and prices, since they may have changed while it was away.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.me && S.cart.length && !S.savingCheckout) refreshInventory(); });
 setInterval(checkForUpdate, 5 * 60 * 1000);
 setTimeout(checkForUpdate, 3000);
 // Tidy the ?v= that a reload adds, so a bookmark or "Add to Dock" never points at an old version
