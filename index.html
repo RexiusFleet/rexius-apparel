@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202194053">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202201401">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2301,18 +2301,33 @@ function setupFeeDept() {
   const scoped = S.departments.filter(rowInScope);
   return scoped.find((d) => String(d.code || "").trim() === SETUP_FEE_DEPT_CODE) || (S.testMode ? scoped[0] : null) || null;
 }
+// Supabase hands back at most 1,000 rows per request (Max rows, a project-wide
+// setting shared with the other app), and says nothing about the rest. So read
+// page after page, each starting where the last ended, until one comes back empty.
+// The query needs an order that never ties, or rows could shift between pages.
+async function fetchAll(makeQuery) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await makeQuery().range(rows.length, rows.length + 999);
+    if (error) return { data: null, error };
+    if (!data || !data.length) return { data: rows, error: null };
+    rows.push(...data);
+  }
+}
 async function runReport() {
   const from = $("repFrom").value, to = $("repTo").value;
   if (!from || !to) return toast("Choose both dates.", true);
   const start = new Date(from + "T00:00:00"), end = new Date(to + "T00:00:00"); end.setDate(end.getDate() + 1);
-  let q = sb.from("transactions").select("id, qty_change, unit_cost, notes, created_at, performed_by, entered_by, report_id, item:items(name,color,size,sku,category), department:departments(id,name,code)")
-    .eq("type", "checkout").gte("created_at", start.toISOString()).lt("created_at", end.toISOString()).order("created_at");
   const deptFilter = $("repDept").value;
-  if (deptFilter) q = q.eq("department_id", deptFilter);
-  q = scopeToMode(q);
+  const txQuery = () => {
+    let q = sb.from("transactions").select("id, qty_change, unit_cost, notes, created_at, performed_by, entered_by, report_id, item:items(name,color,size,sku,category), department:departments(id,name,code)")
+      .eq("type", "checkout").gte("created_at", start.toISOString()).lt("created_at", end.toISOString()).order("created_at").order("id");
+    if (deptFilter) q = q.eq("department_id", deptFilter);
+    return scopeToMode(q);
+  };
   const [tx, inv] = await Promise.all([
-    q ? q : Promise.resolve({ data: [] }),
-    sb.from("invoices").select("id, doc_type, vendor, invoice_no, invoice_date, setup_fees, created_at, is_test").eq("doc_type", "invoice").gt("setup_fees", 0)
+    txQuery() ? fetchAll(txQuery) : Promise.resolve({ data: [] }),
+    fetchAll(() => sb.from("invoices").select("id, doc_type, vendor, invoice_no, invoice_date, setup_fees, created_at, is_test").eq("doc_type", "invoice").gt("setup_fees", 0).order("id"))
   ]);
   if (tx.error) return fail(tx.error, "Report failed");
   if (inv.error) return fail(inv.error, "Couldn't load set-up fees");
