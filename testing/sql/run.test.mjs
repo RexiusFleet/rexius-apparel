@@ -349,12 +349,35 @@ test("deleting a packing slip takes back the stock received against it; the prev
   assert.equal((await s.q("select id from apparel.invoices where id = $1", [slip])).length, 0);
   assert.match(await s.fails(() => del(slip)), /doesn't exist/);
 
-  // Stock that has already gone out: the preview shows it going below zero, and the delete still goes ahead.
+  // Stock that has already gone out: the preview shows it going below zero, and the delete is refused, changing nothing.
   const slip2 = await doc();
   await s.q("select apparel.receive_packing_slip($1, $2, $3)", [slip2, { vendor: "Acme", order_no: "6" }, [{ item_id: item, qty: 5 }]]);
   await tx("checkout", -12);
   assert.equal((await del(slip2, true)).stock[0].on_hand_after, -3);   // 9 + 5 - 12 = 2, less the 5
-  await del(slip2);
+  assert.match(await s.fails(() => del(slip2)), /Vest – L would go below zero: 2 on hand, and this takes back 5/);
+  assert.equal(await onHand(), 2);
+  assert.equal((await s.q("select id from apparel.invoices where id = $1", [slip2])).length, 1, "the document stays");
+});
+
+test("removing a receive or an added adjustment can't take an item below zero; removing a check out always can", async () => {
+  const { s, admin, item, tx, onHand } = await setup();
+  const r1 = await tx("receive", 5), add = await tx("adjust", 2), out = await tx("checkout", -4);
+  assert.equal(await onHand(), 3);
+  const undo = (id) => s.q("delete from apparel.transactions where id = $1", [id]);
+  await s.as(admin, async () => {
+    assert.match(await s.fails(() => undo(r1.id)), /Vest – L would go below zero: 3 on hand, and this takes back 5\. Some of it has already gone out, so nothing was removed/);
+    await undo(add.id);
+  });
+  assert.equal(await onHand(), 1, "the refused one changed nothing; the adjust (3 - 2) was fine");
+  await s.as(admin, async () => { await undo(out.id); await undo(r1.id); });   // the check out puts 4 back first: 5, then 0
+  assert.equal(await onHand(), 0);
+  // Clearing an item's whole history at once leaves it at zero, so it works.
+  await tx("receive", 4); await tx("checkout", -3);
+  await s.as(admin, () => s.q("delete from apparel.transactions where item_id = $1", [item]));
+  assert.equal(await onHand(), 0);
+  // The SQL Editor isn't checked.
+  const r2 = await tx("receive", 3); await tx("checkout", -3);
+  await undo(r2.id);
   assert.equal(await onHand(), -3);
 });
 
@@ -634,7 +657,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202220008">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202220604">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1893,7 +1893,6 @@ function undoSummary(d) {
   const pieces = d.stock.reduce((t, x) => t + x.qty, 0);
   if (pieces) {
     out.push(`It takes back the ${plural(pieces, "piece")} received against it:\n${d.stock.map((x) => `• ${name(x.item_id)}: ${x.qty} (on hand ${x.on_hand} → ${x.on_hand_after})`).join("\n")}`);
-    if (d.stock.some((x) => x.on_hand_after < 0)) out.push("Some of those have already gone out, so on hand would drop below zero. Count them and adjust afterwards.");
   }
   if (d.costs_restored.length) out.push(`It puts back the cost from before it on ${plural(d.costs_restored.length, "item")}:\n${d.costs_restored.map((x) => `• ${name(x.item_id)}: ${money(x.cost_now)} → ${money(x.cost_back)}`).join("\n")}`);
   if (d.costs_kept.length) out.push(`${plural(d.costs_kept.length, "item")} ${d.costs_kept.length === 1 ? "keeps its" : "keep their"} current cost, because it has changed since:\n${d.costs_kept.map((x) => `• ${name(x.item_id)}: ${money(x.cost_now)}`).join("\n")}`);
@@ -1927,6 +1926,12 @@ $("invoicesTable").addEventListener("click", async (e) => {
     const pre = await sb.rpc("delete_document", { p_document_id: v.id, p_preview: true });
     dl.disabled = false;
     if (pre.error) return fail(pre.error, "Couldn't check the document");
+    // Taking back stock that has already gone out would leave less than zero, so the database refuses it (apparel.tx_delete_stock).
+    const short = pre.data.stock.filter((x) => x.on_hand_after < 0);
+    if (short.length) {
+      const nm = (id) => { const it = S.items.find((i) => i.id === id); return it ? itemLabel(it) : "An item"; };
+      return toast(`Can't delete ${docLabel(v)}: some of what it received has already gone out. ${short.map((x) => `${nm(x.item_id)} has ${Math.max(0, x.on_hand)} on hand, and it would take back ${x.qty}`).join("; ")}. If the count is wrong, set the real count with Adjust count on Inventory instead.`, true);
+    }
     if (!confirm(`Delete ${docLabel(v)} and its file?\n\n${undoSummary(pre.data)}`)) return;
     dl.disabled = true;
     const { data, error } = await sb.rpc("delete_document", { p_document_id: v.id });
@@ -2278,7 +2283,7 @@ async function loadOverflowHistory(id) {
 
 async function loadActivity() {
   if (!isAdmin()) return;   // checkout users don't see recent activity
-  const q = scopeToMode(sb.from("transactions").select("id, type, qty_change, unit_cost, notes, created_at, performed_by, entered_by, invoice_id, coded:coding_report_lines(count), item:items(name,color,size,sku), department:departments(id,name,code), invoice:invoices(vendor,invoice_no,order_no,doc_type)").order("created_at", { ascending: false }).limit(60));
+  const q = scopeToMode(sb.from("transactions").select("id, type, item_id, qty_change, unit_cost, notes, created_at, performed_by, entered_by, invoice_id, coded:coding_report_lines(count), item:items(name,color,size,sku), department:departments(id,name,code), invoice:invoices(vendor,invoice_no,order_no,doc_type)").order("created_at", { ascending: false }).limit(60));
   const { data, error } = q ? await q : { data: [] };
   if (error) return fail(error, "Couldn't load activity");
   if (!S.users.length) await loadUserNames();
@@ -2307,6 +2312,10 @@ $("actTable").addEventListener("click", async (e) => {
   const ed = e.target.closest("[data-edit-tx]"); if (ed) return openEditCheckout(S.activity.find((t) => t.id === ed.dataset.editTx), loadActivity);
   const b = e.target.closest("[data-del]"); if (!b) return;
   if (b.dataset.coded) return toast("This check out is on a saved invoice coding report. Delete that report first (Admin, Documents, Report).", true);
+  // Taking back stock that has already gone out would leave less than zero, so the database refuses it (apparel.tx_delete_stock).
+  const t = S.activity.find((x) => x.id === b.dataset.del);
+  if (t && t.qty_change > 0 && onHandOf(t.item_id) - t.qty_change < 0)
+    return toast(`Can't remove it: ${t.item ? itemLabel(t.item) : "this item"} has ${Math.max(0, onHandOf(t.item_id))} on hand, and this would take back ${t.qty_change}. Some of it has already gone out. If the count is wrong, set the real count with Adjust count instead.`, true);
   if (!confirm("Remove this transaction? Inventory will be recalculated.")) return;
   const { error } = await sb.from("transactions").delete().eq("id", b.dataset.del);
   if (error) return fail(error, "Couldn't remove it");
