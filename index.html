@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202192150">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261202193602">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1807,6 +1807,23 @@ function renderInvoices() {
   }).join("")
     : `<tr><td colspan="8" class="empty">${scoped.length ? "No matches." : S.testMode ? "No test documents yet." : "No documents yet."}</td></tr>`;
 }
+// What deleting a document undoes, from apparel.delete_document's preview, for the question before deleting.
+function undoSummary(d) {
+  const name = (id) => { const it = S.items.find((i) => i.id === id); return it ? itemLabel(it) : "An item that no longer exists"; };
+  const out = [];
+  const pieces = d.stock.reduce((t, x) => t + x.qty, 0);
+  if (pieces) {
+    out.push(`It takes back the ${plural(pieces, "piece")} received against it:\n${d.stock.map((x) => `• ${name(x.item_id)}: ${x.qty} (on hand ${x.on_hand} → ${x.on_hand_after})`).join("\n")}`);
+    if (d.stock.some((x) => x.on_hand_after < 0)) out.push("Some of those have already gone out, so on hand would drop below zero. Count them and adjust afterwards.");
+  }
+  if (d.costs_restored.length) out.push(`It puts back the cost from before it on ${plural(d.costs_restored.length, "item")}:\n${d.costs_restored.map((x) => `• ${name(x.item_id)}: ${money(x.cost_now)} → ${money(x.cost_back)}`).join("\n")}`);
+  if (d.costs_kept.length) out.push(`${plural(d.costs_kept.length, "item")} ${d.costs_kept.length === 1 ? "keeps its" : "keep their"} current cost, because it has changed since:\n${d.costs_kept.map((x) => `• ${name(x.item_id)}: ${money(x.cost_now)}`).join("\n")}`);
+  if (Number(d.setup_fees)) out.push(`Its ${money(d.setup_fees)} of set-up fees leave the chargeback report.`);
+  if (d.report_checkouts != null) out.push(`Its coding report is deleted too${d.report_checkouts ? `, and its ${plural(d.report_checkouts, "check out")} go on the next invoice's report` : ""}.`);
+  if (!out.length) out.push("It hasn't added any stock or set any costs, so nothing else changes.");
+  out.push("Check outs already made keep the cost they were charged at. Vendor line matches learned from it are kept.");
+  return out.join("\n\n");
+}
 $("invoicesTable").addEventListener("click", async (e) => {
   const op = e.target.closest("[data-iopen]"), rd = e.target.closest("[data-iread]"), ed = e.target.closest("[data-iedit]"), dl = e.target.closest("[data-idelete]");
   if (op) return openInvoice(op.dataset.iopen);
@@ -1818,14 +1835,22 @@ $("invoicesTable").addEventListener("click", async (e) => {
     return readDocument(v);
   }
   if (dl) {
+    // apparel.delete_document undoes what the document did: the stock received against it and the costs it set
+    // (unless changed since). It is asked first with p_preview, so the question says exactly what will happen.
     const v = S.invoices.find((x) => x.id === dl.dataset.idelete);
-    const warn = [v.line_count ? ` Its ${plural(v.line_count, "receive line")} stay in inventory, just without the link.` : "", v.cost_count ? ` The costs it set stay as they are.` : "", Number(v.setup_fees) ? ` Its ${money(v.setup_fees)} of set-up fees leave the report.` : "", v.has_report ? ` Its coding report is deleted too, and those check outs go on the next invoice's report.` : ""].join("");
-    if (!confirm(`Delete ${docLabel(v)} and its file?${warn}`)) return;
-    const { error } = await sb.from("invoices").delete().eq("id", v.id);
-    if (error) return fail(error, "Couldn't delete the document");
+    dl.disabled = true;
+    const pre = await sb.rpc("delete_document", { p_document_id: v.id, p_preview: true });
+    dl.disabled = false;
+    if (pre.error) return fail(pre.error, "Couldn't check the document");
+    if (!confirm(`Delete ${docLabel(v)} and its file?\n\n${undoSummary(pre.data)}`)) return;
+    dl.disabled = true;
+    const { data, error } = await sb.rpc("delete_document", { p_document_id: v.id });
+    if (error) { dl.disabled = false; return fail(error, "Couldn't delete the document"); }
     const rm = await sb.storage.from(INVOICE_BUCKET).remove([v.file_path]);
     if (rm.error) console.warn("Document row deleted but the file was not removed", rm.error);
-    toast("Document deleted"); await loadInvoices();
+    const pieces = data.stock.reduce((t, x) => t + x.qty, 0);
+    toast(`Document deleted${pieces ? `, ${plural(pieces, "piece")} taken back` : ""}${data.costs_restored.length ? `, ${plural(data.costs_restored.length, "item cost")} put back` : ""}`);
+    await loadRefs(); await loadInvoices();
   }
   if (ed) {
     const v = S.invoices.find((x) => x.id === ed.dataset.iedit);

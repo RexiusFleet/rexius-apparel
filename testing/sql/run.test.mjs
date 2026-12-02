@@ -261,6 +261,73 @@ test("a vendor match's Used count goes up once per document, and starts over whe
   assert.equal((await match()).uses, 1, "refused saves change nothing");
 });
 
+test("deleting a packing slip takes back the stock received against it; the preview changes nothing", async () => {
+  const { s, item, admin, pat, onHand, tx } = await setup();
+  const doc = async (type = "packing_slip") => (await s.one("insert into apparel.invoices (vendor, doc_type, file_path, file_name, uploaded_by) values ('Acme', $1, gen_random_uuid()::text, 'f.pdf', $2) returning id", [type, admin])).id;
+  const del = async (id, preview = false) => (await s.one("select apparel.delete_document($1, $2) d", [id, preview])).d;
+  await tx("receive", 10);                                   // not on any document
+  await s.login(admin);
+  const slip = await doc();
+  await s.q("select apparel.receive_packing_slip($1, $2, $3)", [slip, { vendor: "Acme", order_no: "5" }, [{ item_id: item, qty: 6 }]]);
+  await tx("receive", 2, { invoice_id: slip });              // Receive one item with the slip attached
+  await tx("adjust", -1, { invoice_id: slip });              // only receives are taken back
+  assert.equal(await onHand(), 17);
+
+  const pre = await del(slip, true);
+  assert.deepEqual(pre.stock, [{ item_id: item, qty: 8, on_hand: 17, on_hand_after: 9 }]);
+  assert.deepEqual([pre.deleted, pre.costs_restored, pre.costs_kept, pre.report_checkouts], [false, [], [], null]);
+  assert.equal(await onHand(), 17, "a preview changes nothing");
+  assert.equal((await s.q("select id from apparel.invoices where id = $1", [slip])).length, 1);
+
+  await s.as(pat, async () => assert.match(await s.fails(() => del(slip)), /Only admins/));
+  assert.equal((await s.as(admin, () => del(slip))).deleted, true, "as a signed-in admin, with row-level security");
+  assert.equal(await onHand(), 9, "the 8 received against it are gone, the adjust and the other receive stay");
+  assert.equal((await s.q("select id from apparel.invoices where id = $1", [slip])).length, 0);
+  assert.match(await s.fails(() => del(slip)), /doesn't exist/);
+
+  // Stock that has already gone out: the preview shows it going below zero, and the delete still goes ahead.
+  const slip2 = await doc();
+  await s.q("select apparel.receive_packing_slip($1, $2, $3)", [slip2, { vendor: "Acme", order_no: "6" }, [{ item_id: item, qty: 5 }]]);
+  await tx("checkout", -12);
+  assert.equal((await del(slip2, true)).stock[0].on_hand_after, -3);   // 9 + 5 - 12 = 2, less the 5
+  await del(slip2);
+  assert.equal(await onHand(), -3);
+});
+
+test("deleting an invoice puts back the costs it set, unless they changed since, and frees its coding report", async () => {
+  const { s, item, admin, tx } = await setup();   // item at $10.00
+  const mk = async (sku) => (await s.one("insert into apparel.items (sku, name, size, unit_cost) values ($1, 'Vest', $1, 10) returning id", [sku])).id;
+  const second = await mk("XL"), third = await mk("2XL");
+  const doc = async () => (await s.one("insert into apparel.invoices (vendor, doc_type, file_path, file_name, uploaded_by) values ('Acme', 'invoice', gen_random_uuid()::text, 'f.pdf', $1) returning id", [admin])).id;
+  const apply = (id, date, lines, total = "100") => s.q("select apparel.apply_invoice_costs($1, $2, $3)", [id, { vendor: "Acme", invoice_no: date, date, total, setup_fees: "15" }, lines.map(([item_id, new_cost]) => ({ item_id, qty: 1, new_cost }))]);
+  const cost = async (id) => Number((await s.one("select unit_cost from apparel.items where id = $1", [id])).unit_cost);
+  const del = async (id, preview = false) => (await s.one("select apparel.delete_document($1, $2) d", [id, preview])).d;
+  await tx("receive", 20);
+  await s.login(null); await tx("checkout", -2, { created_at: "2026-11-01T12:00:00Z" }); await s.login(admin);
+
+  const nov = await doc();
+  await apply(nov, "2026-11-10", [[item, 12], [second, 12], [third, 12]]);
+  await apply(nov, "2026-11-10", [[item, 12.5]]);                      // applied again: back to the cost before the first time
+  const dec = await doc();
+  await apply(dec, "2026-12-01", [[second, 14]]);                      // a newer invoice changed it since
+  await s.q("update apparel.items set unit_cost = 11 where id = $1", [third]);   // changed by hand since
+  const rep = (await s.one("select apparel.coding_report($1, true) r", [nov])).r;
+  assert.equal(rep.lines.length, 1, "the check out is on November's report");
+
+  const pre = await del(nov, true);
+  assert.deepEqual(pre.costs_restored.map((x) => [x.item_id, Number(x.cost_now), Number(x.cost_back)]), [[item, 12.5, 10]]);
+  assert.deepEqual(pre.costs_kept.map((x) => x.item_id).sort(), [second, third].sort());
+  assert.deepEqual([Number(pre.setup_fees), pre.report_checkouts, pre.stock], [15, 1, []]);
+  assert.equal(await cost(item), 12.5, "a preview changes nothing");
+
+  await s.as(admin, () => del(nov));   // as a signed-in admin, with row-level security
+  assert.deepEqual([await cost(item), await cost(second), await cost(third)], [10, 14, 11]);
+  assert.equal(Number((await s.one("select count(*) n from apparel.cost_updates where invoice_id is null or invoice_id = $1", [nov])).n), 0, "its cost history is gone");
+  assert.equal(Number((await s.one("select count(*) n from apparel.cost_updates where invoice_id = $1", [dec])).n), 1, "December's stays");
+  assert.equal((await s.q("select id from apparel.coding_reports")).length, 0, "its coding report is gone");
+  assert.equal((await s.one("select report_id from apparel.transactions where type = 'checkout'")).report_id, null, "the check out is free for the next report");
+});
+
 /* ---------------- Low-stock alerts ---------------- */
 
 test("an alert is queued once, when stock crosses the reorder point", async () => {
@@ -412,7 +479,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when the file is run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261124120000_side_inventory", "20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202190000_delete_document_undoes_it"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
