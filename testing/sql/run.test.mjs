@@ -267,6 +267,73 @@ test("the database's vendor names follow the same rules as the page and the docu
   }
 });
 
+test("the same invoice can't be saved twice, whether read and applied, filed or edited", async () => {
+  const { s, db, item, admin } = await setup();   // item at $10.00
+  const doc = async ({ vendor = "Unknown vendor", type = "invoice", no = null, is_test = false, setup = null } = {}) =>
+    (await s.one("insert into apparel.invoices (vendor, doc_type, invoice_no, is_test, setup_fees, file_path, file_name, uploaded_by) values ($1, $2, $3, $4, $5, gen_random_uuid()::text, 'f.pdf', $6) returning id", [vendor, type, no, is_test, setup, admin])).id;
+  const apply = (id, header, cost = 12) => s.q("select apparel.apply_invoice_costs($1, $2, $3)", [id, { date: "2026-11-20", total: "100", setup_fees: "25", ...header }, [{ item_id: item, qty: 1, new_cost: cost }]]);
+  const hint = async (fn) => { try { await fn(); return null; } catch (e) { await db.exec("rollback").catch(() => {}); return e.hint; } };
+  const cost = async () => Number((await s.one("select unit_cost from apparel.items where id = $1", [item])).unit_cost);
+  const REPEAT = /Invoice #1001 from Acme, Inc\. is already saved \(applied \w+ \d+, \d{4}\)\. The same invoice can't be saved twice\. If this is a corrected invoice, delete the earlier one under Admin, Documents first/;
+  await s.login(admin);
+
+  // Read and applied once.
+  const first = await doc();
+  await apply(first, { vendor: "Acme, Inc.", invoice_no: "#1001" }, 11.5);
+  assert.equal(await cost(), 11.5);
+  // The same invoice read again: a new upload, vendor and number written differently. Refused whole.
+  const again = await doc();
+  assert.match(await s.fails(() => apply(again, { vendor: "ACME Co", invoice_no: " 1001 " }, 9)), REPEAT);
+  assert.equal(await hint(() => apply(again, { vendor: "acme", invoice_no: "1001" })), "repeat_invoice");
+  assert.equal(await cost(), 11.5, "refused, no cost set");
+  assert.deepEqual(await s.one("select processed_at, setup_fees, invoice_no from apparel.invoices where id = $1", [again]), { processed_at: null, setup_fees: null, invoice_no: null }, "refused, document not marked");
+  // Filed instead of read (Admin, Documents), with its set-up fees.
+  assert.match(await s.fails(() => doc({ vendor: "Acme", no: "1001", setup: 25 })), REPEAT);
+  // Edited to match: a new number, a new vendor, or another document type changed to invoice.
+  const other = await doc({ vendor: "Acme", no: "1002" });
+  assert.match(await s.fails(() => s.q("update apparel.invoices set invoice_no = '1001' where id = $1", [other])), REPEAT);
+  const elsewhere = await doc({ vendor: "Other Co", no: "1001" });
+  assert.match(await s.fails(() => s.q("update apparel.invoices set vendor = 'Acme Inc' where id = $1", [elsewhere])), REPEAT);
+  const slip = await doc({ vendor: "Acme", type: "packing_slip", no: "1001" });
+  assert.match(await s.fails(() => s.q("update apparel.invoices set doc_type = 'invoice' where id = $1", [slip])), REPEAT);
+  // As a signed-in admin, with row-level security: the same.
+  assert.match(await s.fails(() => s.as(admin, () => apply(again, { vendor: "Acme", invoice_no: "1001" }))), REPEAT);
+  // An invoice filed and not applied yet says so.
+  await doc({ vendor: "Acme", no: "INV 2002" });
+  assert.match(await s.fails(() => doc({ vendor: "Acme", no: "inv-2002" })), /Invoice #INV 2002 from Acme is already saved \(filed \w+ \d+, \d{4}\)/);
+
+  // Not repeats: another vendor or number, no number at all, the test side, packing slips and other documents.
+  await apply(await doc(), { vendor: "Acme", invoice_no: "10010" });
+  await apply(await doc(), { vendor: "Acme", invoice_no: "" });
+  await apply(await doc(), { vendor: "Acme", invoice_no: "" });
+  await apply(await doc({ is_test: true }), { vendor: "Acme", invoice_no: "1001" });
+  await doc({ vendor: "Acme", type: "packing_slip", no: "1001" });
+  await doc({ vendor: "Acme", type: "other", no: "1001" });
+  // The first one itself: applied again, and edited, as before.
+  await apply(first, { vendor: "Acme, Inc.", invoice_no: "1001" }, 11.5);
+  await s.q("update apparel.invoices set notes = 'checked', invoice_date = '2026-11-21', vendor = 'Acme Inc' where id = $1", [first]);
+
+  // A corrected invoice: delete the earlier one first (its cost goes back), then the new one saves.
+  await s.q("select apparel.delete_document($1)", [first]);
+  await apply(again, { vendor: "Acme", invoice_no: "1001" }, 12.25);
+  assert.equal(await cost(), 12.25);
+
+  // Two invoices that already repeated each other before this rule are left alone until their vendor or number changes.
+  await db.exec("alter table apparel.invoices disable trigger invoice_no_repeat");
+  const oldOne = await doc({ vendor: "Beta", no: "7" }), oldTwo = await doc({ vendor: "Beta", no: "7" });
+  await db.exec("alter table apparel.invoices enable trigger invoice_no_repeat");
+  await s.q("update apparel.invoices set notes = 'still here' where id = $1", [oldTwo]);
+  await apply(oldOne, { vendor: "Beta", invoice_no: "7" });
+
+  // The page asks sooner with its own copy of the number rule (invNoKey in index.html); both agree.
+  const { readFileSync } = await import("node:fs");
+  const line = /^const invNoKey = .*;$/m.exec(readFileSync(new URL("../../index.html", import.meta.url), "utf8"));
+  assert.ok(line, "index.html has a one-line const invNoKey = ...;");
+  const invNoKey = new Function(`${line[0]}\nreturn invNoKey;`)();
+  for (const n of ["#1001", " 1001 ", "INV 2002", "inv-2002", "A/B.12", "Ünï 9", "", null, "  ", "##"])
+    assert.equal(invNoKey(n), (await s.one("select apparel.invoice_no_key($1) k", [n])).k, JSON.stringify(n));
+});
+
 test("an older invoice read after a newer one leaves the newer cost alone", async () => {
   const { s, item, admin } = await setup();   // item starts at $10.00
   const doc = async () => (await s.one("insert into apparel.invoices (vendor, doc_type, file_path, file_name, uploaded_by) values ('Acme', 'invoice', gen_random_uuid()::text, 'f.pdf', $1) returning id", [admin])).id;
@@ -644,7 +711,12 @@ async function codingSetup() {
   const c = await setup();
   const { s, admin, tx } = c;
   await tx("receive", 100);
-  const invoice = async (total, setup = 0) => (await s.one("insert into apparel.invoices (vendor, doc_type, invoice_no, total, setup_fees, file_path, file_name, uploaded_by) values ('Acme', 'invoice', $4, $1, $2, gen_random_uuid()::text, 'f.pdf', $3) returning id", [total, setup, admin, "A" + total])).id;
+  // Numbered A<total>, then A<total>-2, A<total>-3 for more of the same total: one vendor can't have two invoices with one number.
+  const numbers = new Map();
+  const invoice = async (total, setup = 0) => {
+    const n = (numbers.get(total) || 0) + 1; numbers.set(total, n);
+    return (await s.one("insert into apparel.invoices (vendor, doc_type, invoice_no, total, setup_fees, file_path, file_name, uploaded_by) values ('Acme', 'invoice', $4, $1, $2, gen_random_uuid()::text, 'f.pdf', $3) returning id", [total, setup, admin, n === 1 ? "A" + total : `A${total}-${n}`])).id;
+  };
   // Recorded with no login, so the day given is kept. Signed in, the database would put the current time on
   // each one, and check outs made in the same millisecond here would then come out in no fixed order.
   const out = async (qty, day, dept = c.dept20) => {
@@ -808,7 +880,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when these files are run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });

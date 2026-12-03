@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="app-version" content="20261202235027">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261203000835">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1611,6 +1611,10 @@ function combineInvoiceLines(lines, decoOn) {
       new_cost: cost == null ? null : Math.round(cost * 100) / 100, description: ls.map(withSize).join("; ").slice(0, 200), lines: ls.length };
   });
 }
+function repeatBox(a) {
+  const v = repeatInvoice(a.header.vendor, a.header.invoice_no, a.doc.id); if (!v) return "";
+  return `<div class="callout"><strong>${esc(repeatSaved(v))}</strong>, so this one can't be saved too. If this is a corrected invoice, delete the earlier one under Admin, Documents first (that puts back the costs it set), then save this one. If the vendor or number was read wrong, correct it above.</div>`;
+}
 function keptBox(a) {
   const k = keptItems(a); if (!k.length) return "";
   return `<div class="callout"><strong>${k.length === 1 ? "1 item keeps its current cost" : `${k.length} items keep their current cost`}.</strong> A newer invoice already set ${k.length === 1 ? "it" : "them"}, so this ${esc(fmtDate(a.header.date))} invoice won't change ${k.length === 1 ? "it" : "them"}: ${esc(keptSentence(k))}. If the date is wrong, correct it above.</div>`;
@@ -1645,7 +1649,7 @@ function invoiceReviewHtml(a) {
       <div class="field narrow"><label for="aiHDate">Invoice date</label><input id="aiHDate" type="date" value="${esc(a.header.date)}"></div>
       <div class="field narrow"><label for="aiHTotal">Invoice total</label><input id="aiHTotal" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(a.header.total)}"></div>
     </div>
-    ${aiTypeCallout(a)}${keptBox(a)}${a.notes ? `<p class="hint">${esc(a.notes)}</p>` : ""}
+    ${aiTypeCallout(a)}${repeatBox(a)}${keptBox(a)}${a.notes ? `<p class="hint">${esc(a.notes)}</p>` : ""}
     ${deco}
     <div class="row">
       <div class="field narrow"><label for="aiHSetup">Set-up fees</label><input id="aiHSetup" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(a.header.setup_fees)}" placeholder="0.00"></div>
@@ -1663,7 +1667,7 @@ $("aiReview").addEventListener("change", (e) => {
     S.ai.lines.forEach((l) => { const c = S.ai.decoOn ? l.landed : l.base_cost; if (c !== "") l.new_cost = c; });
     return renderAiReview();
   }
-  if (e.target.id === "aiHSetup" || e.target.id === "aiHTotal" || e.target.id === "aiHDate") { syncAiHeader(); return renderAiReview(); }
+  if (["aiHSetup", "aiHTotal", "aiHDate", "aiHNo", "aiHVendor"].includes(e.target.id)) { syncAiHeader(); return renderAiReview(); }
   const el = e.target.closest("[data-i]"); if (!el) return;
   const l = S.ai.lines[Number(el.dataset.i)], f = el.dataset.f;
   if (f === "skip" || f === "remember") l[f] = el.checked;
@@ -1705,6 +1709,13 @@ async function saveMatches(lines, vendor) {
 // A toast message with saveMatches' sentence after it, if any, without a doubled full stop ("Co." ends some vendor names).
 const withNote = (msg, note) => note ? `${msg.replace(/\.?$/, ".")} ${note}` : msg;
 const whenDone = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+// The database refuses a second invoice with the same vendor and number on the same side of test mode (apparel.invoice_no_repeat).
+// These ask sooner; the database has the last word. Numbers compare by letters and digits only, in any case: the same rule as
+// apparel.invoice_no_key, which a SQL test checks against this line.
+const invNoKey = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const repeatInvoice = (vendor, no, exceptId) => !!invNoKey(no) && S.invoices.find((v) => v.id !== exceptId && rowInScope(v) && v.doc_type === "invoice" && invNoKey(v.invoice_no) === invNoKey(no) && normVendor(v.vendor) === normVendor(vendor));
+const repeatSaved = (v) => `Invoice #${String(v.invoice_no).trim().replace(/^#+/, "")} from ${v.vendor} is already saved (${v.processed_at ? "applied " + whenDone(v.processed_at) : "filed " + whenDone(v.created_at)})`;
+const repeatMsg = (v) => `${repeatSaved(v)}. The same invoice can't be saved twice. If this is a corrected invoice, delete the earlier one under Admin, Documents first (that puts back the costs it set), then save this one.`;
 async function confirmSlipReceive() {
   if (S.ai.saving) return;
   syncAiHeader();
@@ -1756,6 +1767,8 @@ async function confirmInvoiceCosts() {
   if (totalRaw !== "" && (isNaN(Number(totalRaw)) || Number(totalRaw) < 0)) return toast("Invoice total must be a number.", true);
   const combined = combineInvoiceLines(lines, a.decoOn);
   if (!combined.length && !setup) return toast("There's nothing to save: no lines and no set-up fees.", true);
+  const repeat = repeatInvoice(vendor, a.header.invoice_no, a.doc.id);
+  if (repeat) return toast(repeatMsg(repeat), true);
   const kept = keptItems(a);
   if (kept.length && !confirm(`${kept.length === 1 ? "1 item keeps its current cost" : `${kept.length} items keep their current cost`}, because a newer invoice already set ${kept.length === 1 ? "it" : "them"}:\n\n${kept.map((x) => `• ${x.name}: stays at ${money(x.cost)} (${x.newer.label}, ${fmtDate(x.newer.date)})`).join("\n")}\n\nSave this invoice anyway? Its other costs, set-up fees and total are saved as usual.`)) return;
   const cur = S.invoices.find((v) => v.id === a.doc.id);
@@ -1769,7 +1782,12 @@ async function confirmInvoiceCosts() {
     if (del.error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; return fail(del.error, "Couldn't delete the coding report"); }
   }
   const { data, error } = await sb.rpc("apply_invoice_costs", { p_document_id: a.doc.id, p_header: { vendor, invoice_no: a.header.invoice_no.trim(), date: a.header.date || "", total: totalRaw, setup_fees: setupRaw }, p_lines });
-  if (error) { a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false; if (remake) loadInvoices(); return fail(error, remake ? "The coding report was deleted, but the costs couldn't be updated" : "Couldn't update the costs"); }
+  if (error) {
+    a.saving = false; if ($("aiConfirm")) $("aiConfirm").disabled = false;
+    if (remake || error.hint === "repeat_invoice") loadInvoices();   // saved from another screen since this one loaded
+    if (error.hint === "repeat_invoice" && !remake) return toast(error.message, true);
+    return fail(error, remake ? "The coding report was deleted, but the costs couldn't be updated" : "Couldn't update the costs");
+  }
   const matchNote = await saveMatches(lines, vendor);
   const changed = data ?? combined.length, keptN = combined.length - changed;
   toast(withNote(`Updated ${plural(changed, "item cost")}${keptN > 0 ? `. ${plural(keptN, "item")} kept the cost from a newer invoice` : ""}${setup ? `. Set-up fees of ${money(setup)} go to department ${SETUP_FEE_DEPT_CODE}` : ""}`, matchNote), !!matchNote);
@@ -1832,6 +1850,8 @@ async function createInvoice({ file, vendor, doc_type = "other", invoice_no, ord
   const num = (x, what) => { const t = String(x ?? "").trim(); if (t === "") return null; const n = Number(t); if (isNaN(n) || n < 0) throw new Error(`${what} must be a number.`); return n; };
   let totalNum, setupNum;
   try { totalNum = num(total, "Total"); setupNum = num(setup_fees, "Set-up fees"); } catch (e) { toast(e.message, true); return null; }
+  const repeat = doc_type === "invoice" && repeatInvoice(vendor, invoice_no);
+  if (repeat) { toast(repeatMsg(repeat), true); return null; }
   const id = crypto.randomUUID();
   const safeName = (file.name || "document").replace(/[^\w.\-]+/g, "_").slice(-80);
   const file_path = `${id}/${safeName}`;
@@ -1974,6 +1994,8 @@ $("invoicesTable").addEventListener("click", async (e) => {
       let total, setup_fees;
       try { total = num("ieTotal", "Total"); setup_fees = num("ieSetup", "Set-up fees"); } catch (err) { return toast(err.message, true); }
       const doc_type = $("ieType").value;
+      const repeat = doc_type === "invoice" && repeatInvoice(vendor, $("ieNo").value, v.id);
+      if (repeat) return toast(repeatMsg(repeat), true);
       // A saved coding report was made with this invoice's total, set-up fees and type, and the database
       // won't let them change under it: offer to delete the report, then make it again from the new figures.
       const remake = v.has_report && codedFiguresChange(v, total, doc_type === "invoice" ? setup_fees : null, doc_type);
