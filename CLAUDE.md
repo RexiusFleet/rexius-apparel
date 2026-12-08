@@ -48,6 +48,7 @@ This repository is public, and GitHub Pages serves every file in it. Never commi
 - **Edge Functions:** the owner runs `supabase functions deploy <name> --no-verify-jwt` from the repo folder.
 - **Secrets:** the owner runs `supabase secrets set NAME=value`. Secret values never go in files or chat.
 - **Feature needing all three:** run the SQL first, then deploy the function, then push the page.
+- **Clean up after a merge:** once a pull request is merged or a branch is fully in `main`, delete the branch on this Mac with `git branch -d` (never `-D`) and remove its folder under `.claude/worktrees/`, unless a chat still works in it. GitHub deletes the branch there itself, and fetches drop deleted GitHub branches (`fetch.prune`, since 2026-12-08).
 
 ## Testing
 
