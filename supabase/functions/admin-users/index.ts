@@ -11,15 +11,24 @@
 //
 // Actions:
 //   list                                   -> { users: [...] }
-//   create  { email, password, role, display_name?, department_id? }
+//   create  { email, employee_id, role, display_name?, department_id? }   (no password: they sign in from the Rexius app)
+//   set_employee_id { user_id, employee_id }     (allowed on yourself)
 //   set_role        { user_id, role }
 //   set_display_name{ user_id, display_name }
 //   set_department  { user_id, department_id }   (null clears it; allowed on yourself)
-//   reset_password  { user_id, password }
+//   reset_password  { user_id, password }        (only logins this function made)
 //   deactivate      { user_id }
 //   reactivate      { user_id }
 //
 // A user's department is filled in on every item they check out.
+//
+// Employee numbers (2026-12-09): people sign in from the Rexius app, which knows them by employee number
+// (apparel-rexius-signin). Adding someone finds or makes their login in the shared Supabase project and
+// writes the number on it (app_metadata.rexius_emp_id) and on their app_users row. The rules for which login,
+// and when to refuse, are in ../_shared/rexius.ts (chooseLogin) and are the same as the Recruiter's: one
+// login per employee across both apps, and a number never moves from one login to another. A login another
+// app made is never changed here, except to write the employee number on it; only logins this function made
+// (app_users.login_made_by_apparel) can have their password reset.
 //
 // Every response is JSON. Errors look like { "error": "message" } with a
 // 4xx/5xx status. Nothing is hardcoded: SUPABASE_URL, SUPABASE_ANON_KEY and
@@ -30,6 +39,7 @@
 // itself below, then checks the caller is an active admin.
 
 import { createClient, type SupabaseClient, type User } from "npm:@supabase/supabase-js@2.45.4";
+import { chooseLogin, cleanEmployeeId, EMP_KEY, type Found } from "../_shared/rexius.ts";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -120,6 +130,12 @@ function parseUserId(v: unknown): string {
   return id;
 }
 
+function parseEmployeeId(v: unknown): string {
+  const id = cleanEmployeeId(v);
+  if (!id) throw new HttpError(400, "Employee number must be digits only (up to 12).");
+  return id;
+}
+
 /** A department id, or null for none. */
 function parseDepartmentId(v: unknown): string | null {
   const id = str(v, "department_id", { required: false });
@@ -149,7 +165,7 @@ async function requireCaller(req: Request): Promise<User> {
   return data.user;
 }
 
-type AppUserRow = { user_id: string; display_name: string | null; role: Role; active: boolean };
+type AppUserRow = { user_id: string; display_name: string | null; role: Role; active: boolean; employee_id: string | null; login_made_by_apparel: boolean };
 
 /** Confirms, with the service-role client (bypasses RLS), that the caller is an active admin. */
 async function requireActiveAdmin(admin: SupabaseClient, user: User): Promise<AppUserRow> {
@@ -168,7 +184,7 @@ async function requireActiveAdmin(admin: SupabaseClient, user: User): Promise<Ap
 async function getAppUser(admin: SupabaseClient, userId: string): Promise<AppUserRow> {
   const { data, error } = await admin
     .from("app_users")
-    .select("user_id, display_name, role, active")
+    .select("user_id, display_name, role, active, employee_id, login_made_by_apparel")
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw new HttpError(500, `Couldn't read apparel.app_users: ${error.message}`);
@@ -202,56 +218,87 @@ async function actList({ admin }: Ctx) {
   return { users: data ?? [] };
 }
 
+/** A login as chooseLogin needs it. */
+async function found(admin: SupabaseClient, id: string): Promise<Found> {
+  const { data, error } = await admin.auth.admin.getUserById(id);
+  if (error || !data?.user) throw new HttpError(500, `Couldn't read a login: ${error?.message ?? "not found"}`);
+  return { id, email: data.user.email ?? null, empId: cleanEmployeeId(data.user.app_metadata?.[EMP_KEY]) };
+}
+
+/** The logins carrying this employee number. */
+async function loginsByEmployee(admin: SupabaseClient, employeeId: string): Promise<Found[]> {
+  const { data, error } = await admin.rpc("auth_user_ids_by_employee", { p_employee_id: employeeId });
+  if (error) throw new HttpError(500, `Couldn't look up employee numbers: ${error.message}. Has the rexius_signin migration been run?`);
+  const ids = ((data ?? []) as unknown[]).map((r) => (typeof r === "string" ? r : (r as Record<string, string>).auth_user_ids_by_employee));
+  return Promise.all(ids.map((id) => found(admin, id)));
+}
+
+/** Refuses when another Apparel user already has this employee number. */
+async function requireNumberFree(admin: SupabaseClient, employeeId: string, userId: string) {
+  const { data, error } = await admin.from("app_users").select("user_id, display_name").eq("employee_id", employeeId).neq("user_id", userId).limit(1);
+  if (error) throw new HttpError(500, `Couldn't read apparel.app_users: ${error.message}`);
+  if (data?.length) throw new HttpError(409, `Employee number ${employeeId} already belongs to ${data[0].display_name || "another Apparel user"}.`);
+}
+
+/** Writes the employee number on a login, keeping everything else in its app_metadata. */
+async function stampLogin(admin: SupabaseClient, userId: string, employeeId: string) {
+  const { error } = await admin.auth.admin.updateUserById(userId, { app_metadata: { [EMP_KEY]: employeeId } });
+  if (error) throw new HttpError(error.status ?? 500, `Couldn't write the employee number on the login: ${error.message}`);
+}
+
 async function actCreate({ admin, body }: Ctx) {
   const email = parseEmail(body.email);
-  const password = parsePassword(body.password);
+  const employee_id = parseEmployeeId(body.employee_id);
   const role = parseRole(body.role);
   const display_name = str(body.display_name, "display_name", { required: false, max: 120 }) || email.split("@")[0];
   const department_id = parseDepartmentId(body.department_id);
   await requireDepartment(admin, department_id);
 
-  // Does a login already exist for this email (e.g. from the other app)?
-  const { data: existingId, error: lookupErr } = await admin.rpc("auth_user_id_by_email", { p_email: email });
-  if (lookupErr) {
-    throw new HttpError(500, `Couldn't check existing logins: ${lookupErr.message}. Has the move_to_apparel_schema migration been run?`);
-  }
+  // Which login: the one carrying the number, else the one with this email, else a new one.
+  const byEmp = await loginsByEmployee(admin, employee_id);
+  const { data: emailId, error: lookupErr } = await admin.rpc("auth_user_id_by_email", { p_email: email });
+  if (lookupErr) throw new HttpError(500, `Couldn't check existing logins: ${lookupErr.message}`);
+  const byEmail = emailId ? await found(admin, emailId as string) : null;
+  const choice = chooseLogin(employee_id, email, byEmp, byEmail);
+  if ("error" in choice) throw new HttpError(409, choice.error);
 
-  let userId = (existingId as string | null) ?? null;
+  let userId: string;
   let createdLogin = false;
-
-  if (!userId) {
+  if (choice.action === "create") {
+    // No password: they sign in from the Rexius app. The email is confirmed so a sign-in link works.
     const { data, error } = await admin.auth.admin.createUser({
       email,
-      password,
       email_confirm: true,
       user_metadata: { display_name },
+      app_metadata: { [EMP_KEY]: employee_id },
     });
-    if (error) {
-      // Race / stale lookup: the login appeared between the lookup and the create.
-      const already = /already|exists|registered/i.test(error.message);
-      if (!already) throw new HttpError(error.status ?? 500, `Couldn't create the login: ${error.message}`);
-      const { data: retryId } = await admin.rpc("auth_user_id_by_email", { p_email: email });
-      userId = (retryId as string | null) ?? null;
-      if (!userId) throw new HttpError(409, "A login with that email already exists but couldn't be looked up.");
-    } else {
-      userId = data.user.id;
-      createdLogin = true;
+    if (error || !data?.user) {
+      const already = /already|exists|registered/i.test(error?.message ?? "");
+      throw new HttpError(already ? 409 : (error?.status ?? 500), already
+        ? "A login with that email appeared while adding them. Try Add user again."
+        : `Couldn't create the login: ${error?.message ?? "no user returned"}`);
     }
+    userId = data.user.id;
+    createdLogin = true;
+  } else {
+    userId = choice.id;
   }
 
-  // Add (or re-activate) the app-user row. The temp password is NOT applied
-  // to an existing login: that person already has a password for the shared
-  // project, and an admin can use "reset password" explicitly if needed.
   const { data: existingRow } = await admin
     .from("app_users")
-    .select("user_id, active")
+    .select("user_id, active, login_made_by_apparel")
     .eq("user_id", userId)
     .maybeSingle();
   if (existingRow?.active) throw new HttpError(409, "That person is already an active apparel user.");
+  await requireNumberFree(admin, employee_id, userId);
+  if (choice.action === "reuse" && choice.stamp) await stampLogin(admin, userId, employee_id);
 
   // The department is only written when the page sent one (or sent null to clear it),
   // so re-adding someone from an older page keeps the department they had.
-  const row: Record<string, unknown> = { user_id: userId, display_name, role, active: true };
+  const row: Record<string, unknown> = {
+    user_id: userId, display_name, role, active: true, employee_id,
+    login_made_by_apparel: createdLogin || !!existingRow?.login_made_by_apparel,
+  };
   if (body.department_id !== undefined) row.department_id = department_id;
   const { error: upsertErr } = await admin
     .from("app_users")
@@ -262,14 +309,34 @@ async function actCreate({ admin, body }: Ctx) {
     ok: true,
     user_id: userId,
     email,
+    employee_id,
     role,
     display_name,
     department_id,
     created_login: createdLogin,
     message: createdLogin
-      ? "Login created and added to the apparel app."
-      : "That email already had a login, so it was added to the apparel app with its existing password.",
+      ? "Added. They sign in by opening Apparel from the Rexius app."
+      : "Added, using the login they already had (from the Recruiter, say). They sign in by opening Apparel from the Rexius app.",
   };
+}
+
+// Allowed on yourself, so an admin can add their own number. Writes the number on their login too, which
+// is what lets them in from the Rexius app. A login that already carries another number is refused.
+async function actSetEmployeeId({ admin, body }: Ctx) {
+  const userId = parseUserId(body.user_id);
+  const employee_id = parseEmployeeId(body.employee_id);
+  await getAppUser(admin, userId);
+  const mine = await found(admin, userId);
+  if (mine.empId && mine.empId !== employee_id) {
+    throw new HttpError(409, `This person's login already carries employee number ${mine.empId}. A number can't be moved from here; change it in Supabase (Authentication, Users) if it is wrong.`);
+  }
+  const others = (await loginsByEmployee(admin, employee_id)).filter((f) => f.id !== userId);
+  if (others.length) throw new HttpError(409, `Employee number ${employee_id} is already on the login for ${others[0].email || "someone else"}.`);
+  await requireNumberFree(admin, employee_id, userId);
+  if (!mine.empId) await stampLogin(admin, userId, employee_id);
+  const { error } = await admin.from("app_users").update({ employee_id }).eq("user_id", userId);
+  if (error) throw new HttpError(500, `Couldn't save the employee number: ${error.message}`);
+  return { ok: true, user_id: userId, employee_id };
 }
 
 async function actSetRole({ admin, caller, body }: Ctx) {
@@ -305,7 +372,11 @@ async function actSetDepartment({ admin, body }: Ctx) {
 async function actResetPassword({ admin, body }: Ctx) {
   const userId = parseUserId(body.user_id);
   const password = parsePassword(body.password);
-  await getAppUser(admin, userId); // only apparel users can be touched from here
+  const target = await getAppUser(admin, userId); // only apparel users can be touched from here
+  // The project's logins are shared with the Recruiter: only a login Apparel made has its password changed here.
+  if (!target.login_made_by_apparel) {
+    throw new HttpError(409, "This login wasn't made by Apparel (it may be shared with the Recruiter), so its password can't be changed here.");
+  }
   const { error } = await admin.auth.admin.updateUserById(userId, { password });
   if (error) throw new HttpError(error.status ?? 500, `Couldn't reset the password: ${error.message}`);
   return { ok: true, user_id: userId };
@@ -326,6 +397,7 @@ async function setActive({ admin, caller, body }: Ctx, active: boolean) {
 const ACTIONS: Record<string, (ctx: Ctx) => Promise<unknown>> = {
   list: actList,
   create: actCreate,
+  set_employee_id: actSetEmployeeId,
   set_role: actSetRole,
   set_display_name: actSetDisplayName,
   set_department: actSetDepartment,

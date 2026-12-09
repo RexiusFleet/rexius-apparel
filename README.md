@@ -6,9 +6,9 @@ Internal app for issuing branded high-vis apparel, tracking inventory, and gener
 
 - **Repository:** https://github.com/RexiusFleet/rexius-apparel (the Rexius company GitHub account). It was moved here from the personal `andy-rexius` account on 2026-10-29; the old address redirects, but use the new one.
 - **Live app:** https://rexiusfleet.github.io/rexius-apparel/ — served by GitHub Pages from the `main` branch, so every push to `main` goes live within a minute or two.
-- **Supabase project:** `hibjqcgitqtgmkurghlw` ("AM Projects"), shared with another app. Do not change the project-wide Auth Site URL for this app; it only signs in with email and password and never sends auth emails.
+- **Supabase project:** `hibjqcgitqtgmkurghlw` ("AM Projects"), shared with another app. Do not change the project-wide Auth Site URL for this app; it signs in from the Rexius app or with email and password and never sends auth emails.
 
-If the repository ever moves again, update the `ALLOWED_ORIGINS` list in both Edge Functions (`supabase/functions/admin-users/index.ts` and `supabase/functions/invoice-extract/index.ts`) to the new `*.github.io` origin and redeploy them, or the browser will be blocked by CORS. Also set the `APPAREL_APP_URL` secret to the new address, so low-stock emails link to it.
+If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the three Edge Functions the page calls (`supabase/functions/admin-users/index.ts`, `supabase/functions/invoice-extract/index.ts` and `supabase/functions/apparel-rexius-signin/index.ts`) to the new `*.github.io` origin and redeploy them, or the browser will be blocked by CORS. Also set the `APPAREL_APP_URL` secret to the new address, so low-stock emails link to it.
 
 ## Files
 
@@ -31,6 +31,7 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in both Ed
 - `supabase/migrations/20261127120000_checkout_cost_from_database.sql` — the database sets every check out's cost (the item's cost at that moment) and time, whatever the request sends, so nobody signed in can record a check out at their own cost or date. Receives, adjustments and rows added in the SQL Editor are unchanged. Run once, the same way; nothing to deploy or push, and safe to re-run.
 - `supabase/migrations/20261202210000_split_checkouts_across_coding_reports.sql` — invoice coding reports split the check out at the edge across invoices (see "Invoice coding reports" below): the `apparel.coding_report_lines` table (how much of each check out each report charged), check outs already on a report moved into it whole, and new `apparel.coding_report()` and `apparel.delete_document()`. `transactions.report_id` is emptied and no longer used. Run once, the same way, before pushing the page; safe to re-run, and running it again is the repair if an older coding report file is ever run again.
 - `supabase/migrations/20261202230000_lock_coded_invoice_figures.sql` — an invoice with a saved coding report can't have its total, set-up fees or type changed until the report is deleted (a trigger on `apparel.invoices`). Its check query at the bottom lists any invoice already out of step with its saved report. Run once, the same way, before pushing the page; safe to re-run.
+- `supabase/migrations/20261209120000_rexius_signin.sql` — sign-in from the Rexius app: `employee_id` and `login_made_by_apparel` on `apparel.app_users` (only the Edge Functions can set them), the service-role-only `apparel.auth_user_ids_by_employee()`, and employee numbers on the Users screen's list. See "Sign-in from the Rexius app" below. Run once, the same way, before deploying `admin-users` and `apparel-rexius-signin` and pushing the page; safe to re-run.
 - `supabase/migrations/20261207120000_refuse_repeat_invoices.sql` — the same invoice can't be saved twice: no two invoices on one side of test mode with the same vendor and invoice number (a trigger on `apparel.invoices`, and `apparel.invoice_no_key`; see "The same invoice twice" below). Its check query at the bottom lists invoices saved before it that already repeat. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261203120000_no_checkout_below_zero.sql` — a check out can't take an item below zero (a trigger on `apparel.transactions`; see "Never more than on hand" below). Its optional query at the bottom lists items already below zero. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261206120000_record_counts.sql` — last counted: `last_counted_at` and `last_counted_by` on `apparel.items` and `apparel.inventory` (filled in from earlier count adjustments the first time it runs), and the admin-only `apparel.record_count()` that Adjust count saves through. Holds the current version of `apparel.inventory`. See "Finding and counting items on Inventory" below. Run once, the same way, before pushing the page; safe to re-run.
@@ -50,10 +51,12 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in both Ed
 - `supabase/migrations/20261027190000_vendor_invoices.sql` — vendor invoices: creates the private `apparel-invoices` Storage bucket (25 MB per file, PDF/JPEG/PNG/HEIC/WebP), the `apparel.invoices` table and the `invoice_id` link on receive transactions, all admin-only. Run once, the same way.
 - `supabase/migrations/20261027180000_drop_employee_no.sql` — drops the employee-number column. Run once, the same way, on a project that was set up before it existed. (Employees themselves are no longer used; see "Check out by department".)
 - `supabase/migrations/20261027120000_apparel_rls.sql` — (historical, `public` schema) the row-level security: locks every apparel table to members of `app_users` (the Supabase project is shared with another app) and adds the helper functions the user-management function needs. Supersedes the RLS section of `apparel_schema_public.sql`. Only for building a new project from nothing, in date order; the tables it names no longer exist on the live project.
-- `supabase/functions/admin-users/index.ts` — Edge Function that lets admins create logins, change roles, set each user's department, reset passwords and deactivate/reactivate apparel users without the service-role key ever reaching the browser.
+- `supabase/functions/admin-users/index.ts` — Edge Function that lets admins add people by employee number, change roles, set each user's department, reset passwords (only on logins it made) and deactivate/reactivate apparel users without the service-role key ever reaching the browser.
+- `supabase/functions/apparel-rexius-signin/index.ts` — Edge Function that signs in someone who opened Apparel from the Rexius app. See "Sign-in from the Rexius app" below.
+- `supabase/functions/_shared/rexius.ts` — the Rexius sign-in rules both functions above use (reading the Rexius app's answer, who may sign in, which login a new user gets), tested with `node supabase/functions/_shared/rexius.test.ts`.
 - `supabase/functions/invoice-extract/` — Edge Function that reads a packing slip or invoice with Claude (`index.ts`). The fee spreading and the matching keys live in `spread.ts`, tested with `node supabase/functions/invoice-extract/spread.test.ts`; `index.html` has copies of the matching keys that must stay identical, and the same test checks that they do.
 - `supabase/functions/low-stock-alert/` — Edge Function that sends the queued low-stock emails from the app's Gmail account (`index.ts`). The grouping and wording live in `message.ts`, tested with `node supabase/functions/low-stock-alert/message.test.ts`.
-- `supabase/config.toml` — Supabase CLI config (turns off gateway JWT checks for all three functions; `admin-users` and `invoice-extract` verify the token themselves).
+- `supabase/config.toml` — Supabase CLI config (turns off gateway JWT checks for all four functions; `admin-users` and `invoice-extract` verify the token themselves, and `apparel-rexius-signin` is called before anyone is signed in).
 
 ## Supabase setup (one time)
 
@@ -119,11 +122,43 @@ Re-run `supabase functions deploy admin-users` whenever `index.ts` changes. Logs
 
 Admin → **Users**:
 
-- **Add user** — email, display name, role, department and a temporary password (Generate button). The login is created with the email pre-confirmed and the person is added to the app in one step. If the email already has a login in this project (from the other app), it is added with its existing password and no password is changed.
+- **Add user** — employee number, work email, display name, role and department. No password: they sign in by opening Apparel from the Rexius app (see "Sign-in from the Rexius app" below). Their login is found or made, and the employee number written on it, as that section describes.
+- **Employee number** — for someone added before employee numbers, yourself included. It shows only while theirs isn't set, and once saved it can't be changed here.
 - **Department** — the person's own department, which check out fills in on everything they check out. Admins can set their own here too.
-- **Change role**, **Rename**, **Reset password** (shows the new temporary password once), **Deactivate / Reactivate**.
+- **Change role**, **Rename**, **Reset password** (shows the new temporary password once; only on logins Apparel made, since a login the Recruiter made is shared), **Deactivate / Reactivate**.
 - Deactivating only flips the apparel `active` flag. The auth user is not banned, because the same login may be in use by the other app.
 - An admin cannot change their own role or deactivate themselves; another admin has to do that.
+
+## Sign-in from the Rexius app
+
+Since 2026-12-09 people sign in by opening Apparel from the Rexius employee app, which knows them by their employee number. Only people an admin has added in Admin → Users get in: nobody can sign up or ask to be added. The Recruiter app works the same way, and the two apps share one login per person.
+
+**How it works.** The Rexius app opens Apparel with a one-time code in the address (`?code=…`). The page takes the code out of the address straight away and sends it to the `apparel-rexius-signin` Edge Function. The function:
+
+1. sends the code, from the server, to the Rexius app's sign-in service (`https://app.rexius.com/API/authAPI.php`, header `X-Auth-Code`), which answers with the employee number and name it belongs to. Because that answer comes server to server, the number can be trusted; the same number sent by a browser could not be. The token and project key in the answer are for the Rexius app's own use and are never kept or logged;
+2. finds the **active** Apparel user with that employee number (`apparel.app_users.employee_id`), whose login also carries the same number (`app_metadata.rexius_emp_id`, which only the server can write);
+3. makes a one-time sign-in for that person's own login (it sends no email) and returns it to the page, which redeems it. From then on it is an ordinary Supabase sign-in, the same as with a password, so the person's role, department and history are their own.
+
+Anyone not added, inactive, or whose login carries a different number gets the same message: they haven't been added to Apparel. The reason is in the function's log (Edge Functions → apparel-rexius-signin → Logs). Opening Apparel from the Rexius app replaces whoever was signed in on that device. Deactivating someone ends their access straight away, however they signed in.
+
+**Adding someone** (Admin → Users → Add user) finds their login in this order, the same rules as the Recruiter's:
+
+1. the login already carrying that employee number;
+2. otherwise the login with that email (from the Recruiter, say), if it carries no employee number, which then gets it written on;
+3. otherwise a new login, with the email confirmed and no password.
+
+It refuses, and changes nothing, when two logins carry the number, when the number's login and the email's login are different, or when the email's login carries another number. Sort those out in Supabase (Authentication → Users). A number never moves from one login to another. The Users list shows a **Check** tag when someone's number and their login's number disagree; Rexius sign-in refuses them until they match.
+
+**Email and password** still work on the sign-in screen for anyone who has a password. After a cut-over date still to be set, only admins will keep it, as a way in if the Rexius app is down.
+
+**The first version (2026-12-09)** signed everyone in as one shared login, with a token from the Rexius app's server. That is replaced by the steps above: the page no longer uses that token, and clears what it kept (`rx_external_auth_apparel` in the browser). The shared login's Apparel row can be deactivated once everyone has an employee number.
+
+**Setup** (in this order, each once):
+
+1. SQL Editor → run `supabase/migrations/20261209120000_rexius_signin.sql`. Success: *Success. No rows returned*.
+2. From the repo folder: `supabase functions deploy admin-users --no-verify-jwt`, then `supabase functions deploy apparel-rexius-signin --no-verify-jwt`. No new secrets.
+3. Push the page.
+4. Admin → Users → **Employee number** on each person, starting with yourself.
 
 ## Deploy to GitHub Pages
 
@@ -498,11 +533,12 @@ Stock isn't stored as a number anywhere: it is the sum of every row in `apparel.
 
 None of these touch the live Supabase project.
 
-GitHub also runs all three by itself on every push and pull request, and shows a green tick or a red cross beside the commit (the **Tests** job, `.github/workflows/tests.yml`). Click the mark to see which test failed.
+GitHub also runs all four by itself on every push and pull request, and shows a green tick or a red cross beside the commit (the **Tests** job, `.github/workflows/tests.yml`). Click the mark to see which test failed.
 
-- **Document reading and email wording** (plain Node, nothing to install):
+- **Document reading, email wording and Rexius sign-in** (plain Node, nothing to install):
   - `node supabase/functions/invoice-extract/spread.test.ts`. It also checks that the page's copy of the matching keys in `index.html` gives the same answers as `spread.ts` (since 2026-12-02): the same size table, the same patterns in each function, and the same result for tens of thousands of combinations of sample part numbers, sizes, colours, designs and vendor names. If it fails, it names the first differences; make the two copies identical again. It finds the page's copy by its first line, `// Matching keys. Same rules as supabase/functions/invoice-extract/spread.ts`, so keep that line.
   - `node supabase/functions/low-stock-alert/message.test.ts`
+  - `node supabase/functions/_shared/rexius.test.ts` (Rexius sign-in: reading the Rexius app's answer, who may sign in, which login a new user gets)
 - **Database rules** (`testing/sql/`). The first time, run `npm install` inside `testing/sql`; after that, `node testing/sql/run.test.mjs`. It ends with `all … SQL tests passed`.
   - `harness.mjs` builds the whole database in memory the way a new project is set up: `sql_history/apparel_schema_public.sql`, then every file in `supabase/migrations/` in date order. Supabase's own parts (logins, storage, the call to the email function) are stood in for. So a new SQL file is tested just by being in the folder, and a file that breaks the build fails every test.
   - `run.test.mjs` checks what each kind of user can and can't do, that a check out is charged at the item's current cost, that packing slips add stock and invoices set cost, when low-stock and refill alerts are queued, overflow moves, and that coding reports add up to the invoice total, split the check out at the edge, and never charge any part of a check out twice.

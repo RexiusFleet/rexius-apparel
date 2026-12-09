@@ -20,3 +20,9 @@ verify_jwt = false
 # already queued in apparel.low_stock_alerts. Needs the GMAIL_ADDRESS_APPAREL
 # and GMAIL_APP_PASSWORD_APPAREL secrets.
 verify_jwt = false
+
+[functions.apparel-rexius-signin]
+# Called by the page before anyone is signed in, so there is no user token to check.
+# The function trusts only what the Rexius app's server tells it about the one-time code,
+# and signs in only people an admin has added with that employee number.
+verify_jwt = false

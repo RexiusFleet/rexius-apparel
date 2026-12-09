@@ -20,7 +20,8 @@ const SKIP = new Set(["20261125120000_safety_vests_to_50.sql"]);
 const STUBS = `
 create role anon; create role authenticated; create role service_role;
 create schema auth; create schema storage; create schema extensions; create schema net;
-create table auth.users (id uuid primary key default gen_random_uuid(), email text, last_sign_in_at timestamptz);
+create table auth.users (id uuid primary key default gen_random_uuid(), email text, last_sign_in_at timestamptz,
+  created_at timestamptz default now(), raw_app_meta_data jsonb default '{}'::jsonb);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
 grant usage on schema auth to anon, authenticated, service_role;
 create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);

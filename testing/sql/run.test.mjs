@@ -874,13 +874,48 @@ test("coding report: test items' check outs never land on a real invoice", async
 
 /* ---------------- The SQL files themselves ---------------- */
 
+/* ---------------- Sign-in from the Rexius app ---------------- */
+
+test("employee numbers: digits only, one person each, and set only by the server, never from the page", async () => {
+  const { s, admin, pat, sam } = await setup();
+  await s.q("update apparel.app_users set employee_id = '10091', login_made_by_apparel = true where user_id = $1", [pat]);   // as admin-users (service role) or the SQL Editor
+  assert.match(await s.fails(() => s.q("update apparel.app_users set employee_id = '10091' where user_id = $1", [sam])), /unique|duplicate/, "one person per number");
+  for (const bad of ["", "12a", " 123", "1234567890123"])
+    assert.match(await s.fails(() => s.q("update apparel.app_users set employee_id = $2 where user_id = $1", [sam, bad])), /app_users_employee_id_digits/, `"${bad}" is refused`);
+  const id = (await s.one("insert into auth.users (email) values ('new@example.com') returning id")).id;
+  await s.as(admin, async () => {
+    assert.match(await s.fails(() => s.q("update apparel.app_users set employee_id = '555' where user_id = $1", [sam])), /Admin, Users only/, "an admin can't set one from the page");
+    assert.match(await s.fails(() => s.q("update apparel.app_users set employee_id = null where user_id = $1", [pat])), /Admin, Users only/, "or clear one");
+    assert.match(await s.fails(() => s.q("update apparel.app_users set login_made_by_apparel = false where user_id = $1", [pat])), /Admin, Users only/, "or say who made the login");
+    assert.match(await s.fails(() => s.q("insert into apparel.app_users (user_id, display_name, role, employee_id) values ($1, 'New', 'checkout', '777')", [id])), /Admin, Users only/, "or add someone with one");
+    await s.q("update apparel.app_users set display_name = 'Sammy' where user_id = $1", [sam]);   // everything else still works as before
+  });
+  assert.deepEqual(await s.one("select employee_id, login_made_by_apparel, display_name from apparel.app_users where user_id = $1", [pat]), { employee_id: "10091", login_made_by_apparel: true, display_name: "Pat" });
+  assert.equal((await s.one("select display_name from apparel.app_users where user_id = $1", [sam])).display_name, "Sammy");
+});
+
+test("the logins carrying an employee number, and the user list, are for the server only", async () => {
+  const { s, admin, pat } = await setup();
+  await s.q(`update auth.users set raw_app_meta_data = '{"provider":"email","rexius_emp_id":"10091"}' where id = $1`, [pat]);
+  await s.q("update apparel.app_users set employee_id = '10091' where user_id = $1", [pat]);
+  assert.deepEqual((await s.q("select * from apparel.auth_user_ids_by_employee(' 10091 ')")).map((r) => r.auth_user_ids_by_employee), [pat]);
+  assert.deepEqual(await s.q("select * from apparel.auth_user_ids_by_employee('999')"), []);
+  const row = await s.one("select employee_id, login_employee_id, login_made_by_apparel from apparel.admin_list_users() where user_id = $1", [pat]);
+  assert.deepEqual(row, { employee_id: "10091", login_employee_id: "10091", login_made_by_apparel: false });
+  assert.equal((await s.one("select employee_id, login_employee_id from apparel.admin_list_users() where user_id = $1", [admin])).login_employee_id, null);
+  await s.as(admin, async () => {
+    assert.match(await s.fails(() => s.q("select * from apparel.auth_user_ids_by_employee('10091')")), /permission denied/);
+    assert.match(await s.fails(() => s.q("select * from apparel.admin_list_users()")), /permission denied/);
+  });
+});
+
 test("the newest SQL files really are safe to re-run", async () => {
   const { db, s, tx, onHand } = await setup();
   await tx("receive", 5);
   // An item taken back out of side inventory in the app stays out when these files are run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
