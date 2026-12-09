@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
 <meta name="app-version" content="20261203000835">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -685,7 +686,10 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 const SUPABASE_URL = "https://hibjqcgitqtgmkurghlw.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhpYmpxY2dpdHF0Z21rdXJnaGx3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2OTMzMzQsImV4cCI6MjEwODI2OTMzNH0.XBY8jA6HoQVMSg_jefCgI3ac-wIU4Jo2ZwbHYqiMbPU";
 
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { db: { schema: "apparel" } });
+// Keep Supabase password sessions separate from Rexius-issued access tokens.
+const passwordSb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { db: { schema: "apparel" } });
+let sb = passwordSb;
+let authMode = "pending";
 
 /* =========================================================
    STATE + HELPERS
@@ -752,51 +756,192 @@ $("themeBtn").addEventListener("click", () => {
 /* =========================================================
    AUTH
    ========================================================= */
+// Rexius App SSO: exchange the one-time URL code, then rotate the Rexius refresh code.
+// This is not a Supabase refresh token. Never pass it to sb.auth.setSession().
+const RexiusAuth = {
+  endpoint: "https://app.rexius.com/API/authAPI.php",
+  key: "rx_external_auth_apparel",
+  state: null, session: null, pending: null, timer: null, refreshAt: 0, generation: 0,
+  read() {
+    try { return JSON.parse(localStorage.getItem(this.key) || "null"); } catch (_) { return null; }
+  },
+  save(v) {
+    this.state = v;
+    try { localStorage.setItem(this.key, JSON.stringify(v)); } catch (_) { /* in-memory session still works */ }
+  },
+  clear() {
+    ++this.generation;
+    clearTimeout(this.timer);
+    this.timer = null; this.pending = null;
+    const saved = this.read();
+    // Do not erase a different account's session if another tab has signed in.
+    if (!saved || !this.state || saved.code === this.state.code ||
+        (this.state.userId && saved.userId === this.state.userId)) {
+      try { localStorage.removeItem(this.key); } catch (_) {}
+    }
+    this.state = null; this.session = null; this.refreshAt = 0;
+  },
+  async exchange(code, refresh = false) {
+    const generation = this.generation;
+    const previous = this.state;
+    const response = await fetch(this.endpoint, {
+      method: "POST", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
+      headers: refresh ? { "X-Auth-Refresh": code } : { "X-Auth-Code": code }
+    });
+    let j;
+    try { j = await response.json(); } catch (_) { throw new Error("Rexius authentication returned an invalid response."); }
+    if (!response.ok || Number(j?.success) !== 1 || typeof j.token !== "string" || !j.token || typeof j.code !== "string" || !j.code) {
+      throw new Error("Rexius authentication was unsuccessful. Reopen Apparel from Rexius App or sign in below.");
+    }
+    if (generation !== this.generation) throw new Error("Sign-in was cancelled.");
+    const employee = j.employee || previous?.employee || null;
+    // The old code is no longer valid; retain the replacement immediately.
+    this.save({ code: j.code, employee, userId: previous?.userId || null });
+    const userResponse = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      method: "GET", cache: "no-store", referrerPolicy: "no-referrer",
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${j.token}` }
+    });
+    if (!userResponse.ok) throw new Error("Rexius login is not valid for this Supabase project.");
+    const user = await userResponse.json();
+    if (!user?.id || (refresh && previous?.userId && user.id !== previous.userId)) {
+      throw new Error("Rexius authentication returned a different or invalid account.");
+    }
+    // Only use the decoded expiration for scheduling. The server validated the JWT above.
+    const payload = j.token.split(".")[1];
+    const expiresAt = Number(JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))).exp) * 1000;
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() + 5000) throw new Error("Rexius returned an expired or nearly expired token.");
+    if (generation !== this.generation) throw new Error("Sign-in was cancelled.");
+    this.save({ code: j.code, employee, userId: user.id });
+    this.session = { access_token: j.token, user, expires_at: Math.floor(expiresAt / 1000) };
+    this.refreshAt = Math.min(Date.now() + 40 * 60 * 1000, expiresAt - Math.min(60000, (expiresAt - Date.now()) / 2));
+    return this.session;
+  },
+  schedule() {
+    clearTimeout(this.timer);
+    if (authMode !== "external" || !this.session) return;
+    this.timer = setTimeout(() => this.refresh().catch(externalAuthFailed), Math.max(0, this.refreshAt - Date.now()));
+  },
+  refresh() {
+    if (this.pending) return this.pending;
+    const generation = this.generation;
+    const run = async () => {
+      if (generation !== this.generation || !this.state?.code) throw new Error("Rexius sign-in has ended.");
+      const saved = this.read();
+      if (saved?.code && saved.userId && this.state.userId && saved.userId !== this.state.userId) {
+        throw new Error("Another Rexius account signed in on this browser.");
+      }
+      // Other tabs may have rotated the saved code while we were waiting for the lock.
+      if (saved?.code && saved.userId === this.state.userId) this.state = saved;
+      const session = await this.exchange(this.state.code, true);
+      if (authMode === "external") { S.session = session; this.schedule(); }
+      return session;
+    };
+    const task = navigator.locks?.request ? navigator.locks.request(this.key, run) : run();
+    this.pending = task;
+    task.then(() => { if (this.pending === task) this.pending = null; }, () => { if (this.pending === task) this.pending = null; });
+    return task;
+  },
+  async getToken() {
+    if (authMode !== "external" || !this.session) throw new Error("Rexius sign-in has ended.");
+    try {
+      if (Date.now() >= this.refreshAt) await this.refresh();
+      if (authMode !== "external" || !this.session) throw new Error("Rexius sign-in has ended.");
+      return this.session.access_token;
+    } catch (e) { externalAuthFailed(e); throw e; }
+  }
+};
+
+function setLoginBusy(busy) {
+  ["loginEmail", "loginPass", "loginBtn"].forEach(id => { $(id).disabled = busy; });
+}
+function externalAuthFailed(error) {
+  if (authMode !== "external" && authMode !== "pending") return;
+  authMode = "signedout";
+  RexiusAuth.clear();
+  showLogin();
+  setLoginBusy(false);
+  $("loginMsg").textContent = error?.message || "Rexius sign-in expired. Reopen Apparel from Rexius App or sign in below.";
+  void stopScanner(); void stopInvScanner(); closeModal();
+}
+
 $("loginBtn").addEventListener("click", signIn);
 $("loginPass").addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
 async function signIn() {
+  if ($("loginBtn").disabled) return;
+  authMode = "signingIn";
+  RexiusAuth.clear();
+  sb = passwordSb;
   $("loginMsg").textContent = "";
-  const { error } = await sb.auth.signInWithPassword({ email: $("loginEmail").value.trim(), password: $("loginPass").value });
-  if (error) $("loginMsg").textContent = error.message === "Invalid login credentials" ? "That email and password didn't match." : error.message;
+  setLoginBusy(true);
+  try {
+    const { data, error } = await passwordSb.auth.signInWithPassword({ email: $("loginEmail").value.trim(), password: $("loginPass").value });
+    if (error) throw error;
+    authMode = "password";
+    $("loginPass").value = "";
+    await acceptSession(data.session);
+  } catch (error) {
+    authMode = "signedout";
+    showLogin();
+    $("loginMsg").textContent = error.message === "Invalid login credentials" ? "That email and password didn't match." : error.message;
+  } finally { setLoginBusy(false); }
 }
-// Signs out this device only. If Supabase can't end the session (it has already expired or been
-// revoked), the saved login is dropped anyway, so the button always gets back to the sign-in screen.
-$("signOutBtn").addEventListener("click", async () => {
-  await stopScanner(); await stopInvScanner();
-  let error;
-  try { ({ error } = await sb.auth.signOut({ scope: "local" })); } catch (e) { error = e; }
-  if (error) {
-    console.warn("Sign out failed; clearing the saved login", error);
-    try { localStorage.removeItem(`sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`); } catch (_) {}
-    S.session = null; showLogin();
-  }
-});
 
-// Supabase reports a sign-in again every time the app comes back to the front, and again when the login is
-// renewed (about hourly). Only the first one for a person opens Check out; later ones just refresh the data,
-// so nobody is pulled off the screen they were on.
+// Clear the Rexius refresh code on sign-out. Do not send it to Supabase Auth.
+// Also clear any saved password login on this device so it cannot silently reappear.
+async function signOut() {
+  authMode = "signedout";
+  RexiusAuth.clear();
+  showLogin();
+  setLoginBusy(true);
+  try {
+    await stopScanner(); await stopInvScanner(); closeModal();
+    const { error } = await passwordSb.auth.signOut({ scope: "local" });
+    if (error) throw error;
+  } catch (_) {
+    try { localStorage.removeItem(`sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`); } catch (_) {}
+  } finally { setLoginBusy(false); }
+}
+$("signOutBtn").addEventListener("click", signOut);
+
+// Normal Supabase sessions continue to refresh as before. The Rexius client uses
+// the accessToken callback instead; it does not have a Supabase Auth session.
 let bootedFor = null;
-sb.auth.onAuthStateChange((_evt, session) => {
-  S.session = session;
+async function acceptSession(session) {
   if (!session) return showLogin();
   const first = bootedFor !== session.user.id;
+  S.session = session;
   bootedFor = session.user.id;
-  boot(first);
+  await boot(first);
+}
+passwordSb.auth.onAuthStateChange((evt, session) => {
+  if (authMode !== "password" || evt === "INITIAL_SESSION") return;
+  // Leave the Supabase Auth callback before making any Supabase requests.
+  setTimeout(() => { if (authMode === "password") acceptSession(session).catch(e => fail(e, "Couldn't load your account")); }, 0);
 });
 
 function showLogin() {
   bootedFor = null;
+  S.session = null;
   $("appShell").style.display = "none"; $("loginView").style.display = "flex";
   S.me = null; S.role = null; S.testMode = false; S.viewAsCheckout = false;
+  S.cart = []; S.coFor = null; S.adminUsers = []; S.rcvItem = null; S.ai = null; S.aiDoc = null; S.report = null;
+  $("coNotes").value = "";
   try { sessionStorage.removeItem(TEST_MODE_KEY); sessionStorage.removeItem(VIEW_AS_KEY); } catch (_) {}
 }
 
 async function boot(first = true) {
-  const { data, error } = await sb.from("app_users").select("*").eq("user_id", S.session.user.id).maybeSingle();
-  if (error) { if (first) bootedFor = null; return fail(error, "Couldn't load your account"); }   // a failed start is tried again in full
+  const userId = S.session.user.id, mode = authMode;
+  const { data, error } = await sb.from("app_users").select("*").eq("user_id", userId).maybeSingle();
+  if (authMode !== mode || S.session?.user.id !== userId) return;
+  if (error) {
+    if (first && mode === "external") return externalAuthFailed(new Error("Couldn't load your Apparel account. Reopen Apparel from Rexius App or sign in below."));
+    if (first) bootedFor = null;
+    return fail(error, "Couldn't load your account");
+  }
   if (!data || !data.active) {
+    await signOut();
     $("loginMsg").textContent = "Your login works, but this account isn't set up for the apparel app yet. Ask an admin to add you.";
-    await sb.auth.signOut(); return;
+    return;
   }
   S.me = data; S.role = data.role;
   try { S.testMode = realAdmin() && sessionStorage.getItem(TEST_MODE_KEY) === "1"; } catch (_) { S.testMode = false; }
@@ -805,8 +950,61 @@ async function boot(first = true) {
   applyRole();
   $("loginView").style.display = "none"; $("appShell").style.display = "flex";
   await loadRefs();
-  if (first) showView("checkout");
+  if (first && authMode === mode && S.session?.user.id === userId) showView("checkout");
 }
+
+// Both existing Edge Function calls must use the same authentication mode as the data client.
+async function getAppSession() {
+  if (authMode === "external") { await RexiusAuth.getToken(); return RexiusAuth.session; }
+  if (authMode !== "password") return null;
+  const { data: { session }, error } = await passwordSb.auth.getSession();
+  if (error) throw error;
+  return session;
+}
+
+async function startAuth() {
+  setLoginBusy(true);
+  $("loginMsg").textContent = "Checking sign-in…";
+  const url = new URL(location.href);
+  const hasCode = url.searchParams.has("code");
+  const code = url.searchParams.get("code");
+  try {
+    if (hasCode) {
+      url.searchParams.delete("code");
+      history.replaceState(history.state, "", url.toString());
+      // A fresh launch always wins over the last saved login.
+      RexiusAuth.clear();
+      if (!code) throw new Error("The Rexius sign-in code is missing.");
+      await RexiusAuth.exchange(code);
+    } else {
+      RexiusAuth.state = RexiusAuth.read();
+      if (RexiusAuth.state?.code) await RexiusAuth.refresh();
+    }
+    if (RexiusAuth.session) {
+      sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        db: { schema: "apparel" }, accessToken: () => RexiusAuth.getToken()
+      });
+      authMode = "external";
+      RexiusAuth.schedule();
+      await acceptSession(RexiusAuth.session);
+    } else {
+      const { data: { session }, error } = await passwordSb.auth.getSession();
+      if (error) throw error;
+      authMode = "password";
+      await acceptSession(session);
+    }
+    if (S.session || authMode === "password") $("loginMsg").textContent = "";
+  } catch (e) {
+    if (authMode === "pending" || authMode === "external") externalAuthFailed(e);
+    else { authMode = "signedout"; showLogin(); $("loginMsg").textContent = e.message || "Sign in again."; }
+  } finally { setLoginBusy(false); }
+}
+// Mobile browsers pause timers in the background. Refresh immediately when resumed if due.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && authMode === "external" && Date.now() >= RexiusAuth.refreshAt) {
+    RexiusAuth.refresh().catch(externalAuthFailed);
+  }
+});
 
 // Shows or hides everything that depends on the role the screens are showing (see isAdmin).
 function applyRole() {
@@ -1234,7 +1432,7 @@ const withSize = (l) => !l.size || normKey(l.description).split(/[^a-z0-9]+/).in
 const plural = (n, word, many) => `${n} ${n === 1 ? word : (many || word + "s")}`;
 
 async function callFunction(url, payload, name) {
-  const { data: { session } } = await sb.auth.getSession();
+  const session = await getAppSession();
   if (!session) throw new Error("You're signed out. Sign in again.");
   let res;
   try {
@@ -2919,7 +3117,7 @@ async function loadUserNames() {
 }
 
 async function adminUsers(action, payload = {}) {
-  const { data: { session } } = await sb.auth.getSession();   // refreshes the token if needed
+  const session = await getAppSession();   // uses the active login and refreshes if needed
   if (!session) throw new Error("You're signed out. Sign in again.");
   let res;
   try {
@@ -3128,7 +3326,7 @@ if (new URLSearchParams(location.search).has("v")) { const u = new URL(location.
 /* =========================================================
    START
    ========================================================= */
-sb.auth.getSession().then(({ data }) => { if (!data.session) showLogin(); });
+startAuth();
 </script>
 </body>
 </html>
