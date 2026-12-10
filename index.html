@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261210202725">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261210203230">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -580,7 +580,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
       <div class="callout" id="progSetup" style="display:none"></div>
       <div class="subnav" id="progNav">
         <button data-prog="stock" class="active">Inventory</button>
-        <button data-prog="count">Count stock</button>
+        <button data-prog="count">Add items</button>
         <button data-prog="give">Give out</button>
         <button data-prog="history">Give-outs</button>
       </div>
@@ -603,8 +603,8 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 
       <div class="prog-sub" id="prog-count">
         <div class="panel">
-          <h3>What you found</h3>
-          <p class="hint">One line for each style, colour and size, with how many you found. A style number you've used before fills in its name. After each line the style, name and colour stay, so the next size is quick. Saving <strong>adds</strong> these to what's already counted, so the same item turning up in another box is simply added again. If a count is ever wrong, set it straight with <strong>Adjust</strong> on the Inventory list.</p>
+          <h3>What to add</h3>
+          <p class="hint">For leftovers as you count through them, and for new stock as it arrives. One line for each style, colour and size, with how many you're adding. A style number you've used before fills in its name. After each line the style, name and colour stay, so the next size is quick. Saving <strong>adds</strong> these to what's already there, so the same item turning up again is simply added again. If a count is ever wrong, set it straight with <strong>Adjust</strong> on the Inventory list.</p>
           <div class="row" id="pcForm">
             <div class="field narrow"><label for="pcStyle">Style number</label><input id="pcStyle" list="pcStyles" autocomplete="off" autocapitalize="characters" spellcheck="false"><datalist id="pcStyles"></datalist></div>
             <div class="field"><label for="pcProdName">Product name</label><input id="pcProdName" autocomplete="off" placeholder="e.g. Men's Polo"></div>
@@ -613,7 +613,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
             <div class="field narrow"><label for="pcCount">How many</label><input id="pcCount" type="number" min="0" inputmode="numeric"></div>
             <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><button class="btn primary" id="pcAddBtn">Add line</button></div>
           </div>
-          <div class="table-wrap"><table id="pcTable" class="prog-lines"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">Found</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div class="table-wrap"><table id="pcTable" class="prog-lines"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">Adding</th><th></th></tr></thead><tbody></tbody></table></div>
           <div class="summary"><span id="pcTotal">0 pieces</span></div>
           <button class="btn primary big block" id="pcSaveBtn" disabled>Add to stock</button>
           <div class="btn-row"><button class="btn small" id="pcClearBtn">Start over</button></div>
@@ -2763,7 +2763,7 @@ $("csvBtn").addEventListener("click", () => {
    EMPLOYEE APPAREL PROGRAM (admin only)
    The yearly program's leftover stock, in its own tables (program_items, program_moves and program_give_outs):
    nothing here reads or writes high-vis items, transactions, reports or emails.
-   Each item has one count. Count stock ADDS what was found (apparel.program_add_stock), Adjust sets an item's
+   Each item has one count. Add items ADDS what was counted or has arrived (apparel.program_add_stock), Adjust sets an item's
    count to what is actually there (apparel.program_set_count), and a give-out takes pieces off and records who
    got them and how it's charged (apparel.program_give_out). A count and a give-out each carry a request id,
    so a second tap or a retry can't record either twice.
@@ -2859,7 +2859,7 @@ function renderProgStock() {
     return `<tr><td>${esc(i.style_no)}</td><td>${esc(progName(i))}${i.program_year ? ` <span class="sub">· ${i.program_year}</span>` : ""}</td><td>${esc(i.size || "")}</td>
       <td class="num"><strong>${oh}</strong></td><td class="num">${priceCell(i.employee_price)}</td><td class="num">${priceCell(i.unit_cost)}</td>
       <td class="actions">${oh > 0 ? `<button class="btn small" data-pgive="${i.id}">Give out</button>` : ""}<button class="btn small" data-padjust="${i.id}">Adjust</button><button class="btn small" data-pedit="${i.id}">Edit</button></td></tr>`;
-  }).join("") : `<tr><td colspan="7" class="empty">${P.items.length ? "No items match." : `Nothing counted yet${S.testMode ? " in test mode" : ""}. Start with Count stock.`}</td></tr>`;
+  }).join("") : `<tr><td colspan="7" class="empty">${P.items.length ? "No items match." : `Nothing here yet${S.testMode ? " in test mode" : ""}. Start with Add items.`}</td></tr>`;
   $("progTestPanel").style.display = S.testMode ? "" : "none";
 }
 $("progSearch").addEventListener("input", renderProgStock);
@@ -2878,7 +2878,7 @@ function openProgAdjust(id) {
   openModal(`<h2>Adjust count</h2><p>${esc(progLabel(i))} · ${esc(i.style_no)} · currently <strong>${oh}</strong> on hand</p>
     <div class="field"><label for="paCount">Actual count</label><input id="paCount" type="number" min="0" inputmode="numeric" value="${oh}"></div>
     <div class="field"><label for="paNotes">Reason (optional)</label><input id="paNotes" placeholder="e.g. counted twice, damaged" autocomplete="off"></div>
-    <p class="hint">${i.last_counted_at ? `Last counted ${esc(shortDay(i.last_counted_at))}${by ? ` by ${esc(by)}` : ""}.` : ""} To add more that you've found, use Count stock instead.</p>
+    <p class="hint">${i.last_counted_at ? `Last counted ${esc(shortDay(i.last_counted_at))}${by ? ` by ${esc(by)}` : ""}.` : ""} To add more, use Add items instead.</p>
     <div class="btn-row"><button class="btn primary" id="paSave">Save count</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
   $("paCount").select();
   $("paSave").addEventListener("click", async () => {
@@ -2933,7 +2933,7 @@ function openProgItem(id) {
   });
 }
 
-/* ---------- Count stock ---------- */
+/* ---------- Add items ---------- */
 function saveCountDraft() {
   try {
     if (!P.count.lines.length) return sessionStorage.removeItem(PROG_DRAFT_KEY);
@@ -2963,7 +2963,7 @@ function renderCount() {
     const have = l.item_id ? progOnHand(l.item_id) : 0;
     return `<tr><td>${esc(l.style_no)}</td>
       <td>${esc(progName(l))}${l.item_id ? "" : ' <span class="pill ok">New item</span>'}</td><td>${esc(l.size || "")}</td>
-      <td class="num"><input type="number" min="0" inputmode="numeric" value="${l.qty}" data-ci="${n}" aria-label="How many ${esc(progLabel(l))} found">${have > 0 ? `<div class="was">added to the ${have} on hand</div>` : ""}</td>
+      <td class="num"><input type="number" min="0" inputmode="numeric" value="${l.qty}" data-ci="${n}" aria-label="How many ${esc(progLabel(l))} to add">${have > 0 ? `<div class="was">added to the ${have} on hand</div>` : ""}</td>
       <td class="actions"><button class="btn small" data-cdel="${n}">Remove</button></td></tr>`;
   }).join("") : `<tr><td colspan="5" class="empty">No lines yet. Add the first one above.</td></tr>`;
   renderCountTotal();
@@ -2994,7 +2994,7 @@ function addCountLine() {
   if (!style) { $("pcStyle").focus(); return toast("Enter the style number.", true); }
   const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(style, color, size));
   if (!it && !name) { $("pcProdName").focus(); return toast("Enter the product name.", true); }
-  if (isNaN(n) || n < 0 || n > 999999) { $("pcCount").focus(); return toast("Enter how many you found.", true); }
+  if (isNaN(n) || n < 0 || n > 999999) { $("pcCount").focus(); return toast("Enter how many to add.", true); }
   const line = P.count.lines.find((l) => progKey(l.style_no, l.color, l.size) === progKey(style, color, size));
   if (line) { line.qty += n; toast(`${progLabel(line)} was already on the list: now ${line.qty}`); }
   else P.count.lines.unshift(it
@@ -3034,7 +3034,7 @@ $("pcSaveBtn").addEventListener("click", async () => {
   if (error) { renderCountTotal(); return progFail(error, "Couldn't add the stock"); }
   clearCount();
   $("pcStyle").value = ""; $("pcProdName").value = ""; $("pcColor").value = ""; pcAutoName = "";
-  if (data.already_saved) toast(`This count had already been saved (${pieces(data.pieces)}), so nothing was added a second time.${data.pieces !== sent ? " Lines changed after that first save were not added: check Inventory." : ""}`, data.pieces !== sent);
+  if (data.already_saved) toast(`These had already been added (${pieces(data.pieces)}), so nothing was added a second time.${data.pieces !== sent ? " Lines changed after that first save were not added: check Inventory." : ""}`, data.pieces !== sent);
   else toast(`Added ${pieces(data.pieces)}${data.items_created ? `, ${data.items_created} new item${data.items_created === 1 ? "" : "s"}` : ""}`);
   await loadProgram(); window.scrollTo(0, 0);
 });
@@ -3064,7 +3064,7 @@ function renderGiveList() {
   el.style.display = "";
   el.innerHTML = hits.length ? hits.slice(0, 60).map((i) => `<button type="button" data-gadd="${i.id}"><strong>${esc(progLabel(i))}</strong> <span class="meta">· ${esc(i.style_no)} · ${progOnHand(i.id)} on hand</span></button>`).join("")
     + (hits.length > 60 ? `<div class="empty">${hits.length - 60} more. Type more to narrow it down.</div>` : "")
-    : `<div class="empty">${P.items.length ? "Nothing in stock matches." : "Nothing counted yet."}</div>`;
+    : `<div class="empty">${P.items.length ? "Nothing in stock matches." : "Nothing in stock yet."}</div>`;
 }
 $("pgSearch").addEventListener("input", renderGiveList);
 $("pgSearch").addEventListener("focus", renderGiveList);

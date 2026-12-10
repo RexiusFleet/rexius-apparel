@@ -524,7 +524,7 @@ Under the Inventory list, admins see the three newest stock changes. **Show earl
 
 Each year Rexius offers employees a set of branded office and field wear, and extra stock is ordered for fill-ins and late starters. The **Employee Apparel** tab (admins only) keeps an inventory of those leftovers and a record of every piece given out. It is a separate inventory: the high-vis items, check outs, chargeback reports, invoice coding reports, invoice costs and low-stock emails never see it, and nothing here changes them.
 
-This is stage 1 of three. Stage 2 will receive each year's extra stock into it, reading the vendor's packing slips and invoices the way Receive does for high-vis. Stage 3 will tie in the 2027 program's orders.
+This is stage 1 of three. Stage 2 will read the vendor's packing slips and invoices into Add items when each year's stock arrives, the way Receive does for high-vis. Stage 3 will tie in the 2027 program's orders.
 
 ### What it keeps
 
@@ -536,19 +536,19 @@ This is stage 1 of three. Stage 2 will receive each year's extra stock into it, 
 
 It doesn't record which box or shelf a piece is in (since 2026-12-10; the first version did, for a few hours).
 
-### Count stock
+### Add items
 
-**Employee Apparel → Count stock.**
+**Employee Apparel → Add items.** It is for leftovers as you count through them and for new stock as it arrives (it was called Count stock for an hour on 2026-12-10). Reading a packing slip or invoice into it comes with stage 2.
 
-1. Add one line for each style, colour and size you find: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
+1. Add one line for each style, colour and size: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
 2. **Add to stock.** Save as often as you like, for example after each box.
 
-- **A count adds.** Saving adds what's listed to each item's count, so the same item turning up in a second box is just added again. A line for an item already in stock says how many it is being added to.
+- **It adds.** Saving adds what's listed to each item's count, so the same item turning up in a second box is just added again. A line for an item already in stock says how many it is being added to.
 - **Saved once.** The button locks while saving, and each save carries its own id, so a second tap or a retry after a lost connection adds nothing more. The page says so when that happens.
 - **The same item twice in one list** is added to the line already there, and the page says so.
 - **New items** are tagged *New item* until saved. Style numbers are stored in capitals, and an item is found by its style number, colour and size whatever the capitals.
 - **Lines not yet saved are kept** if the page reloads (a phone that put the tab to sleep), until they're saved, started over or you sign out. The app won't update itself to a new version in the middle of them.
-- **A wrong count** is put right with **Adjust** on the Inventory list, not by counting again.
+- **A wrong count** is put right with **Adjust** on the Inventory list, not by adding again.
 
 A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 in L, and 4 Sample Fleece (ZZ200) in XL. That is three lines and 10 pieces. A later box with 3 more Navy M polos is one line, and the app then has 7.
 
@@ -577,7 +577,7 @@ A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 i
 
 **Employee Apparel → Inventory** lists each item with how many are on hand and both prices, with pieces, items and value at cost at the top.
 
-- **Adjust** sets an item's count to what is actually there, with an optional reason. The database works out the difference from the count at that moment, so saving it twice changes nothing. It also shows when the item was last counted. To add more that you've found, use Count stock instead.
+- **Adjust** sets an item's count to what is actually there, with an optional reason. The database works out the difference from the count at that moment, so saving it twice changes nothing. It also shows when the item was last counted. To add more, use Add items instead.
 - **Edit** changes an item's details and prices. A tick box copies the name, year and both prices to every other colour and size of the same style number. An item with none left can be hidden; counting some again brings it back.
 
 ### Test mode
@@ -600,7 +600,7 @@ Once, in this order:
 1. Run `supabase/migrations/20261210120000_employee_apparel_program.sql` in the SQL Editor (done on 2026-12-10; don't run it again). The result is one row: `boxes 0, items 0, give_outs 0`.
 2. Run `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql`. The result is one row starting `boxes_table_still_there false`, then how many items, pieces and give-outs there are.
 3. Push `index.html`. Nothing to deploy. (Until both files have run, the tab shows a note saying which to run.)
-4. **Try it.** Turn on test mode. Under **Employee Apparel → Count stock**, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and press **Add to stock**. Inventory shows 3 on hand. Add 2 more the same way and it shows 5; **Adjust** it back to 3. Click **Give out** on it, type a name, pick Test Department, leave *Employee pays*, type a price of 25 and record it: Inventory shows 2, and Give-outs lists it. Undo it there and Inventory is back to 3. Then **Inventory → Clear Employee Apparel test data**.
+4. **Try it.** Turn on test mode. Under **Employee Apparel → Add items**, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and press **Add to stock**. Inventory shows 3 on hand. Add 2 more the same way and it shows 5; **Adjust** it back to 3. Click **Give out** on it, type a name, pick Test Department, leave *Employee pays*, type a price of 25 and record it: Inventory shows 2, and Give-outs lists it. Undo it there and Inventory is back to 3. Then **Inventory → Clear Employee Apparel test data**.
 
 ## Backups
 
