@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261209213632">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261210200228">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -382,6 +382,18 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 #reportOut .rep-waiting { color: var(--mute); }
 .coding-report .rep-sum td { border-top: 1.5px solid var(--line-strong); border-bottom: 0; }
 
+/* Employee Apparel program */
+.prog-sub { display: none; }
+.prog-sub.active { display: block; }
+#progReader { width: 100%; max-width: 420px; margin: 0 auto 10px; border: 1.5px solid var(--btn-border); border-radius: var(--radius); overflow: hidden; background: #000; }
+#progReader video { width: 100% !important; }
+.prog-lines td { vertical-align: middle; }
+.prog-lines input, .prog-lines select { min-height: 40px; padding: 4px 8px; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--field); }
+.prog-lines input[type=number] { width: 88px; text-align: right; }
+.prog-lines select { max-width: 200px; }
+.prog-lines .was { font-size: 13px; color: var(--mute); }
+.prog-lines .short { font-size: 13px; font-weight: 600; color: var(--orange); }
+
 @media print {
   body { background: #fff; }
   .shell, #toast, .modal-bg { display: none !important; }
@@ -424,6 +436,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
     <button data-view="receive" id="receiveTab" style="display:none">Receive</button>
     <button data-view="inventory">Inventory<span class="badge" id="lowBadge" style="display:none"></span></button>
     <button data-view="reports" id="reportsTab" style="display:none">Reports</button>
+    <button data-view="program" id="programTab" style="display:none">Employee Apparel</button>
     <button data-view="admin" id="adminTab" style="display:none">Admin</button>
   </nav>
   <div class="test-banner" id="testBanner" style="display:none"><span id="testBannerText"></span><span class="btn-row" style="margin:0"><button class="btn small" id="viewAsOffBtn" style="display:none">Back to admin</button><button class="btn small" id="testOffBtn">Turn off</button></span></div>
@@ -562,6 +575,121 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         <div class="btn-row"><button class="btn small" data-range="month">This month</button><button class="btn small" data-range="lastmonth">Last month</button><button class="btn small" data-range="quarter">This quarter</button><button class="btn small" data-range="year">Year to date</button></div>
       </div>
       <div id="reportOut"><div class="empty">Choose a date range and run the report.</div></div>
+    </section>
+
+    <!-- ---------- EMPLOYEE APPAREL PROGRAM ---------- -->
+    <section class="view" id="view-program">
+      <div class="view-head"><h2>Employee Apparel</h2><span class="sub">The yearly program's leftover stock, counted box by box. Separate from high-vis inventory and its reports.</span></div>
+      <div class="callout" id="progSetup" style="display:none"></div>
+      <div class="subnav" id="progNav">
+        <button data-prog="stock" class="active">Inventory</button>
+        <button data-prog="count">Count a box</button>
+        <button data-prog="give">Give out</button>
+        <button data-prog="history">Give-outs</button>
+        <button data-prog="boxes">Boxes and labels</button>
+      </div>
+
+      <div class="prog-sub active" id="prog-stock">
+        <div class="stats" id="progStats"></div>
+        <div class="panel quiet">
+          <div class="row">
+            <div class="field"><label for="progSearch">Search</label><input id="progSearch" placeholder="Style number, name, colour or size" autocomplete="off"></div>
+            <div class="field narrow"><label for="progShow">Show</label><select id="progShow"><option value="in">In stock</option><option value="all">All items</option><option value="noprice">Missing a price</option></select></div>
+          </div>
+          <div class="table-wrap"><table id="progTable"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">On hand</th><th>Where</th><th class="num">Employee price</th><th class="num">Cost</th><th></th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+
+      <div class="prog-sub" id="prog-count">
+        <div class="panel">
+          <h3>Which box?</h3>
+          <div id="progScanArea" style="display:none">
+            <div id="progReader"></div>
+            <div class="scan-hint">Point the camera at a box label.</div>
+            <button class="btn block" id="progScanStopBtn">Done scanning</button>
+          </div>
+          <div class="row">
+            <div class="field"><label for="pcBox">Box</label><select id="pcBox"><option value="">New box…</option></select></div>
+            <div class="field" id="pcNameField"><label for="pcName">New box name</label><input id="pcName" placeholder="e.g. Box 1" autocomplete="off"></div>
+            <div class="field"><label for="pcLocation">Where it's kept (optional)</label><input id="pcLocation" placeholder="e.g. Storage room, shelf B" autocomplete="off"></div>
+            <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><button class="btn" id="progScanBtn">Scan a box label</button></div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>What's in it</h3>
+          <p class="hint">One line for each style, colour and size, with how many are in this box. A style number you've used before fills in its name. After each line the style, name and colour stay, so the next size is quick. Saving sets this box to these counts, so counting it again never doubles anything.</p>
+          <div class="row" id="pcForm">
+            <div class="field narrow"><label for="pcStyle">Style number</label><input id="pcStyle" list="pcStyles" autocomplete="off" autocapitalize="characters" spellcheck="false"><datalist id="pcStyles"></datalist></div>
+            <div class="field"><label for="pcProdName">Product name</label><input id="pcProdName" autocomplete="off" placeholder="e.g. Men's Polo"></div>
+            <div class="field narrow"><label for="pcColor">Colour</label><input id="pcColor" list="pcColors" autocomplete="off"><datalist id="pcColors"></datalist></div>
+            <div class="field narrow"><label for="pcSize">Size</label><input id="pcSize" list="pcSizes" autocomplete="off" autocapitalize="characters"><datalist id="pcSizes"></datalist></div>
+            <div class="field narrow"><label for="pcCount">How many</label><input id="pcCount" type="number" min="0" inputmode="numeric"></div>
+            <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><button class="btn primary" id="pcAddBtn">Add line</button></div>
+          </div>
+          <div class="table-wrap"><table id="pcTable" class="prog-lines"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">In this box</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div class="summary"><span id="pcTotal">0 pieces</span></div>
+          <button class="btn primary big block" id="pcSaveBtn" disabled>Save box count</button>
+          <div class="btn-row"><button class="btn small" id="pcClearBtn">Start over</button></div>
+        </div>
+      </div>
+
+      <div class="prog-sub" id="prog-give">
+        <div class="panel">
+          <h3>Who received it</h3>
+          <div class="row">
+            <div class="field"><label for="pgName">Name</label><input id="pgName" list="pgNames" autocomplete="off"><datalist id="pgNames"></datalist></div>
+            <div class="field"><label for="pgDept">Their department</label><select id="pgDept"></select></div>
+          </div>
+          <div class="field"><label>How it's charged</label>
+            <div class="choice" id="pgChargeChoice">
+              <label><input type="radio" name="pgCharge" value="employee" checked>Employee pays</label>
+              <label><input type="radio" name="pgCharge" value="department">Charge a department</label>
+              <label><input type="radio" name="pgCharge" value="none">No charge</label>
+            </div></div>
+          <p class="hint" id="pgChargeHint"></p>
+          <div class="row">
+            <div class="field" id="pgChargeDeptField" style="display:none"><label for="pgChargeDept">Charge to</label><select id="pgChargeDept"></select></div>
+            <div class="field"><label for="pgNotes" id="pgNotesLabel">Notes (optional)</label><input id="pgNotes" autocomplete="off"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Items</h3>
+          <div class="field"><label for="pgSearch">Find an item</label><input id="pgSearch" placeholder="Style number, name, colour or size" autocomplete="off"></div>
+          <div class="picklist" id="pgList" style="display:none"></div>
+          <div class="table-wrap"><table id="pgTable" class="prog-lines"><thead><tr><th>Item</th><th>From box</th><th class="num">Qty</th><th class="num" id="pgPriceHead">Price each</th><th class="num">Total</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div class="summary"><span id="pgCount">0 pieces</span><span id="pgTotal">$0.00</span></div>
+          <p class="callout" id="pgShort" style="display:none"></p>
+          <button class="btn primary big block" id="pgSaveBtn" disabled>Record give-out</button>
+          <div class="btn-row"><button class="btn small" id="pgClearBtn">Start over</button></div>
+        </div>
+      </div>
+
+      <div class="prog-sub" id="prog-history">
+        <div class="panel quiet">
+          <div class="row">
+            <div class="field narrow"><label for="phFrom">From</label><input id="phFrom" type="date"></div>
+            <div class="field narrow"><label for="phTo">To</label><input id="phTo" type="date"></div>
+            <div class="field narrow"><label for="phCharge">Charge</label><select id="phCharge"><option value="">All</option><option value="employee">Employee pays</option><option value="department">Department</option><option value="none">No charge</option></select></div>
+            <div class="field"><label for="phSearch">Search</label><input id="phSearch" placeholder="Name, item or style number" autocomplete="off"></div>
+            <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><div class="btn-row" style="margin:0"><button class="btn primary" id="phRunBtn">Show</button><button class="btn" id="phCsvBtn" disabled>Download CSV</button></div></div>
+          </div>
+          <p class="hint" id="phSummary"></p>
+          <div class="table-wrap"><table id="phTable"><thead><tr><th>When</th><th>Recipient</th><th>Item</th><th>Box</th><th class="num">Qty</th><th>Charge</th><th class="num">Price</th><th class="num">Total</th><th>Notes</th><th>By</th><th></th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+
+      <div class="prog-sub" id="prog-boxes">
+        <div class="panel quiet">
+          <p class="hint">Tick the boxes to print a label for. Labels fit Avery 5160 sheets (30 per page), the same as item labels: print at 100% scale with no margins. Scanning a box label under <strong>Count a box</strong> opens that box.</p>
+          <div class="btn-row" style="margin-bottom:12px"><button class="btn small" id="pbAllBtn">Tick all</button><button class="btn small" id="pbNoneBtn">Clear ticks</button><button class="btn primary" id="pbPrintBtn">Print box labels</button></div>
+          <div class="table-wrap"><table id="pbTable"><thead><tr><th>Label</th><th>Box</th><th>Where it's kept</th><th class="num">Pieces</th><th>Counted</th><th></th></tr></thead><tbody></tbody></table></div>
+        </div>
+        <div class="panel" id="progTestPanel" style="display:none">
+          <h3>Test data</h3>
+          <p class="hint">Test mode is on, so every box, item and give-out here is a test record. This deletes all of them, so the next try starts from nothing. Real Employee Apparel stock is not touched.</p>
+          <button class="btn danger" id="progClearTestBtn">Clear Employee Apparel test data</button>
+        </div>
+      </div>
     </section>
 
     <!-- ---------- ADMIN ---------- -->
@@ -829,7 +957,7 @@ async function signIn() {
 // the session (it has already expired or been revoked), the saved login is dropped anyway, so the button always gets
 // back to the sign-in screen.
 async function signOut() {
-  await stopScanner(); await stopInvScanner(); closeModal();
+  await stopScanner(); await stopInvScanner(); await stopProgScanner(); closeModal();
   let error;
   try { ({ error } = await sb.auth.signOut({ scope: "local" })); } catch (e) { error = e; }
   if (error) {
@@ -864,6 +992,7 @@ function showLogin() {
   S.me = null; S.role = null; S.testMode = false; S.viewAsCheckout = false;
   S.cart = []; S.coFor = null; S.adminUsers = []; S.rcvItem = null; S.ai = null; S.aiDoc = null; S.report = null;
   $("coNotes").value = "";
+  resetProgram();
   try { sessionStorage.removeItem(TEST_MODE_KEY); sessionStorage.removeItem(VIEW_AS_KEY); } catch (_) {}
 }
 
@@ -889,7 +1018,7 @@ async function boot(first = true) {
 
 // Shows or hides everything that depends on the role the screens are showing (see isAdmin).
 function applyRole() {
-  ["receiveTab", "reportsTab", "adminTab"].forEach((id) => { $(id).style.display = isAdmin() ? "" : "none"; });   // admin-only tabs
+  ["receiveTab", "reportsTab", "programTab", "adminTab"].forEach((id) => { $(id).style.display = isAdmin() ? "" : "none"; });   // admin-only tabs
   document.body.classList.toggle("role-checkout", !isAdmin());   // hides every .admin-only element (costs, totals, recent activity)
 }
 
@@ -937,16 +1066,18 @@ function updateLowBadge() {
    NAVIGATION
    ========================================================= */
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showView(b.dataset.view); });
-const ADMIN_VIEWS = ["receive", "reports", "admin"];
+const ADMIN_VIEWS = ["receive", "reports", "program", "admin"];
 async function showView(name) {
   if (ADMIN_VIEWS.includes(name) && !isAdmin()) name = "checkout";
   if (name !== "checkout") await stopScanner();
   if (name !== "inventory") await stopInvScanner();
+  if (name !== "program") await stopProgScanner();
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
   if (name === "inventory") { await refreshInventory(); loadActivity(); loadEmailStatus(); }
   if (name === "checkout" && S.me) refreshInventory();   // fresh counts and prices for the cart
   if (name === "reports") { populateReportDepts(); if (!$("repFrom").value) setRange("month"); }
+  if (name === "program" && isAdmin()) loadProgram();
   if (name === "admin" && isAdmin()) { renderAdminItems(); renderDepts(); renderLabelPicker(); loadUsers(); loadInvoices(); loadAliases(); }
   window.scrollTo(0, 0);
 }
@@ -2656,6 +2787,595 @@ $("csvBtn").addEventListener("click", () => {
 });
 
 /* =========================================================
+   EMPLOYEE APPAREL PROGRAM (admin only)
+   The yearly program's leftover stock, in its own tables (program_boxes, program_items, program_moves and
+   program_give_outs): nothing here reads or writes high-vis items, transactions, reports or emails.
+   Stock is kept per box. Counting a box SETS what is in it (apparel.program_count_box), so saving a count
+   twice changes nothing. A give-out takes pieces out of a box and records who got them and how it's charged
+   (apparel.program_give_out); each one carries a request id, so a second tap or a retry can't record it twice.
+   ========================================================= */
+const PROG_DRAFT_KEY = "apparel.progCount";
+const PROG_SETUP_MSG = "Employee Apparel isn't set up yet: run supabase/migrations/20261210120000_employee_apparel_program.sql in the SQL Editor first (README, Employee Apparel Program).";
+const BOX_CODE = /^RXBOX-(\d+)$/i;   // what a box label's scan code says
+const P = {
+  items: [], boxes: [], stock: [], recent: [], history: null, loaded: false, saving: false,
+  count: { boxId: "", lines: [] },   // lines: { item_id (null until saved), style_no, name, color, size, count, was }
+  give: { requestId: null, lines: [], chargeDeptPicked: false },   // lines: { item_id, box_id, qty, price, typed }
+  scanner: null, lastScan: { code: null, t: 0 }
+};
+const progMissing = (error) => !!error && ["PGRST205", "PGRST202", "42P01", "42883"].includes(error.code);   // the SQL hasn't been run yet
+const progFail = (error, ctx) => (progMissing(error) ? toast(PROG_SETUP_MSG, true) : fail(error, ctx));
+const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID()
+  : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+// One item per style number, colour and size, whatever the capitals: the same rule as the database's.
+const progKey = (style, color, size) => [String(style || "").trim().toUpperCase(), String(color || "").trim().toLowerCase(), String(size || "").trim().toLowerCase()].join("|");
+const progName = (it) => `${it.name}${it.color ? " – " + it.color : ""}`;
+const progLabel = (it) => `${progName(it)}${it.size ? " – " + it.size : ""}`;
+const byProgItem = (a, b) => a.name.localeCompare(b.name) || String(a.color || "").localeCompare(String(b.color || "")) || bySize(a, b) || a.style_no.localeCompare(b.style_no);
+const byBoxName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+const progItem = (id) => P.items.find((i) => i.id === id);
+const progBox = (id) => P.boxes.find((b) => b.id === id);
+const progQty = (itemId, boxId) => (P.stock.find((s) => s.item_id === itemId && s.box_id === boxId) || {}).qty || 0;
+const progOnHand = (itemId) => P.stock.reduce((a, s) => a + (s.item_id === itemId ? s.qty : 0), 0);
+const boxPieces = (boxId) => P.stock.reduce((a, s) => a + (s.box_id === boxId ? s.qty : 0), 0);
+// The boxes holding an item, fullest first.
+const progWhere = (itemId) => P.stock.filter((s) => s.item_id === itemId && s.qty > 0 && progBox(s.box_id)).map((s) => ({ box: progBox(s.box_id), qty: s.qty })).sort((a, b) => b.qty - a.qty || byBoxName(a.box, b.box));
+const priceCell = (v) => (v == null ? `<span class="sub">Not set</span>` : money(v));
+const pieces = (n) => `${n} piece${n === 1 ? "" : "s"}`;
+const progDepts = () => S.departments.filter((d) => d.active && rowInScope(d));
+// Anything typed and not yet saved, so the app doesn't reload itself onto a new version in the middle of it.
+const countDirty = () => P.count.lines.some((l) => !l.item_id || l.count !== l.was);
+const progBusy = () => countDirty() || P.give.lines.length > 0 || !!P.scanner;
+
+function resetProgram() {
+  Object.assign(P, { items: [], boxes: [], stock: [], recent: [], history: null, loaded: false, saving: false,
+    count: { boxId: "", lines: [] }, give: { requestId: null, lines: [], chargeDeptPicked: false } });
+  try { sessionStorage.removeItem(PROG_DRAFT_KEY); } catch (_) {}
+  ["pcName", "pcLocation", "pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
+  $("pgList").style.display = "none";
+  document.querySelector('input[name="pgCharge"][value="employee"]').checked = true;
+}
+
+async function loadProgram() {
+  if (!isAdmin()) return;
+  const test = S.testMode;
+  const [it, bx, st, rc] = await Promise.all([
+    fetchAll(() => sb.from("program_items").select("*").eq("is_test", test).order("name").order("id")),
+    fetchAll(() => sb.from("program_boxes").select("*").eq("is_test", test).order("name").order("id")),
+    fetchAll(() => sb.from("program_stock").select("*").order("item_id").order("box_id")),
+    sb.from("program_give_outs").select("recipient_name, recipient_department_id").eq("is_test", test).order("given_at", { ascending: false }).limit(300)
+  ]);
+  if (test !== S.testMode || !isAdmin()) return;   // test mode was switched while it loaded
+  const bad = [it, bx, st, rc].find((r) => r.error);
+  $("progSetup").style.display = bad && progMissing(bad.error) ? "" : "none";
+  if (bad) { if (progMissing(bad.error)) $("progSetup").textContent = PROG_SETUP_MSG; else fail(bad.error, "Couldn't load Employee Apparel"); return; }
+  P.items = it.data.sort(byProgItem); P.boxes = bx.data.sort(byBoxName);
+  const ids = new Set(P.items.map((i) => i.id));
+  P.stock = st.data.filter((s) => ids.has(s.item_id));   // the view has both sides; keep this one's
+  const seen = new Set();
+  P.recent = rc.data.filter((r) => { const k = r.recipient_name.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  if (!P.loaded) restoreCountDraft();
+  P.loaded = true;
+  syncCountLines();
+  P.give.lines = P.give.lines.filter((l) => progItem(l.item_id));
+  renderProgram();
+}
+function renderProgram() { renderProgStock(); renderCountBox(); renderGive(); renderProgBoxes(); if (P.history) renderProgHistory(); }
+
+$("progNav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showProgSub(b.dataset.prog); });
+function showProgSub(name) {
+  document.querySelectorAll("#progNav button").forEach((x) => x.classList.toggle("active", x.dataset.prog === name));
+  document.querySelectorAll(".prog-sub").forEach((v) => v.classList.toggle("active", v.id === "prog-" + name));
+  if (name !== "count") stopProgScanner();
+  if (name === "history") {
+    if (!$("phFrom").value) { const n = new Date(); $("phFrom").value = localDate(new Date(n.getFullYear(), 0, 1)); $("phTo").value = localDate(n); }
+    loadProgHistory();
+  }
+}
+
+/* ---------- Inventory ---------- */
+function renderProgStock() {
+  const inStock = P.items.filter((i) => progOnHand(i.id) > 0);
+  const total = P.stock.reduce((a, s) => a + s.qty, 0);
+  const boxes = new Set(P.stock.filter((s) => s.qty > 0).map((s) => s.box_id)).size;
+  const noCost = inStock.filter((i) => i.unit_cost == null).length;
+  const value = inStock.reduce((a, i) => a + progOnHand(i.id) * Number(i.unit_cost || 0), 0);
+  $("progStats").innerHTML = `<div class="stat"><div class="n">${total}</div><div class="l">${total === 1 ? "piece" : "pieces"} on hand</div></div>
+    <div class="stat"><div class="n">${inStock.length}</div><div class="l">${inStock.length === 1 ? "item" : "items"} in stock (style, colour and size)</div></div>
+    <div class="stat"><div class="n">${boxes}</div><div class="l">${boxes === 1 ? "box" : "boxes"} with stock</div></div>
+    <div class="stat"><div class="n">${money(value)}</div><div class="l">value at cost${noCost ? `, not counting ${noCost} ${noCost === 1 ? "item" : "items"} with no cost yet` : ""}</div></div>`;
+  const words = $("progSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean), show = $("progShow").value;
+  const rows = P.items.filter((i) => {
+    const oh = progOnHand(i.id);
+    if (show === "in" ? oh <= 0 : show === "noprice" ? !(oh > 0 && (i.employee_price == null || i.unit_cost == null)) : !(i.active || oh > 0)) return false;
+    return words.every((w) => `${i.style_no} ${i.name} ${i.color || ""} ${i.size || ""} ${i.program_year || ""}`.toLowerCase().includes(w));
+  });
+  $("progTable").querySelector("tbody").innerHTML = rows.length ? rows.map((i) => {
+    const oh = progOnHand(i.id), where = progWhere(i.id);
+    return `<tr><td>${esc(i.style_no)}</td><td>${esc(progName(i))}${i.program_year ? ` <span class="sub">· ${i.program_year}</span>` : ""}</td><td>${esc(i.size || "")}</td>
+      <td class="num"><strong>${oh}</strong></td><td>${where.map((w) => `${esc(w.box.name)}: ${w.qty}`).join(" · ") || `<span class="sub">None</span>`}</td>
+      <td class="num">${priceCell(i.employee_price)}</td><td class="num">${priceCell(i.unit_cost)}</td>
+      <td class="actions">${oh > 0 ? `<button class="btn small" data-pgive="${i.id}">Give out</button>` : ""}<button class="btn small" data-pedit="${i.id}">Edit</button></td></tr>`;
+  }).join("") : `<tr><td colspan="8" class="empty">${P.items.length ? "No items match." : `Nothing counted yet${S.testMode ? " in test mode" : ""}. Start with Count a box.`}</td></tr>`;
+}
+$("progSearch").addEventListener("input", renderProgStock);
+$("progShow").addEventListener("change", renderProgStock);
+$("progTable").addEventListener("click", (e) => {
+  const g = e.target.closest("[data-pgive]"); if (g) return startGiveOut(g.dataset.pgive);
+  const b = e.target.closest("[data-pedit]"); if (b) openProgItem(b.dataset.pedit);
+});
+
+function openProgItem(id) {
+  const i = progItem(id); if (!i) return;
+  const oh = progOnHand(id), sibs = P.items.filter((x) => x.id !== id && x.style_no.toUpperCase() === i.style_no.toUpperCase());
+  const num = (v) => (v == null ? "" : Number(v).toFixed(2));
+  openModal(`<h2>Edit item</h2><p class="hint">${esc(progLabel(i))} · ${oh} on hand</p>
+    <div class="row">
+      <div class="field narrow"><label for="piStyle">Style number</label><input id="piStyle" value="${esc(i.style_no)}" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="piName">Product name</label><input id="piName" value="${esc(i.name)}" autocomplete="off"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="piColor">Colour</label><input id="piColor" value="${esc(i.color || "")}" autocomplete="off"></div>
+      <div class="field narrow"><label for="piSize">Size</label><input id="piSize" value="${esc(i.size || "")}" autocomplete="off"></div>
+      <div class="field narrow"><label for="piYear">Program year</label><input id="piYear" type="number" min="2000" max="2100" inputmode="numeric" value="${i.program_year || ""}" placeholder="Optional"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="piEmp">Employee price</label><input id="piEmp" type="number" min="0" step="0.01" inputmode="decimal" value="${num(i.employee_price)}" placeholder="What an employee pays"></div>
+      <div class="field"><label for="piCost">Cost</label><input id="piCost" type="number" min="0" step="0.01" inputmode="decimal" value="${num(i.unit_cost)}" placeholder="What a department is charged"></div>
+    </div>
+    <p class="hint">The employee price is the rounded price an employee pays. The cost is what a department is charged. Either can wait until you know it; a give-out asks for the price if it's missing.</p>
+    ${sibs.length ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piAll" style="width:18px;height:18px">Also use this name, year and both prices for the other ${sibs.length === 1 ? "item" : `${sibs.length} items`} with style ${esc(i.style_no)}</label>` : ""}
+    ${oh <= 0 ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piHide" style="width:18px;height:18px" ${i.active ? "" : "checked"}>Hide this item (there are none left). Counting some again brings it back.</label>` : ""}
+    <div class="btn-row"><button class="btn primary" id="piSave">Save changes</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
+  $("piSave").addEventListener("click", async () => {
+    const price = (el) => { const v = $(el).value.trim(); return v === "" ? null : Number(v); };
+    const year = $("piYear").value.trim() === "" ? null : parseInt($("piYear").value);
+    const shared = { name: $("piName").value.trim(), program_year: year, employee_price: price("piEmp"), unit_cost: price("piCost") };
+    const row = { ...shared, style_no: $("piStyle").value.trim().toUpperCase(), color: $("piColor").value.trim() || null, size: $("piSize").value.trim() || null };
+    if ($("piHide")) row.active = !$("piHide").checked;
+    if (!row.style_no || !row.name) return toast("Style number and product name are needed.", true);
+    if ([row.employee_price, row.unit_cost].some((v) => v != null && (isNaN(v) || v < 0))) return toast("Prices can't be below zero.", true);
+    if (year != null && (isNaN(year) || year < 2000 || year > 2100)) return toast("Enter the program year as four digits, or leave it blank.", true);
+    const btn = $("piSave"); if (btn.disabled) return; btn.disabled = true;
+    let { error } = await sb.from("program_items").update(row).eq("id", id);
+    if (!error && $("piAll")?.checked) ({ error } = await sb.from("program_items").update(shared).in("id", sibs.map((x) => x.id)));
+    if (error) { btn.disabled = false; return error.code === "23505" ? toast("There's already an item with that style number, colour and size.", true) : progFail(error, "Couldn't save the item"); }
+    closeModal(); toast("Item saved"); await loadProgram();
+  });
+}
+
+/* ---------- Count a box ---------- */
+function saveCountDraft() {
+  try {
+    if (!countDirty() && !$("pcName").value.trim()) return sessionStorage.removeItem(PROG_DRAFT_KEY);
+    sessionStorage.setItem(PROG_DRAFT_KEY, JSON.stringify({ test: S.testMode, boxId: P.count.boxId, name: $("pcName").value, location: $("pcLocation").value, lines: P.count.lines }));
+  } catch (_) {}
+}
+// A count typed before the page was reloaded (a phone that put the tab to sleep, say) comes back.
+function restoreCountDraft() {
+  let d = null; try { d = JSON.parse(sessionStorage.getItem(PROG_DRAFT_KEY) || "null"); } catch (_) {}
+  if (!d || d.test !== S.testMode || !Array.isArray(d.lines) || (d.boxId && !progBox(d.boxId))) return;
+  P.count = { boxId: d.boxId || "", lines: d.lines };
+  $("pcName").value = d.name || ""; $("pcLocation").value = d.location || "";
+}
+// After fresh data: tie each line to its item (it may have been saved since) and to what the box holds now.
+function syncCountLines() {
+  if (P.count.boxId && !progBox(P.count.boxId)) P.count = { boxId: "", lines: [] };
+  P.count.lines.forEach((l) => {
+    const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(l.style_no, l.color, l.size));
+    l.item_id = it ? it.id : null;
+    if (it) Object.assign(l, { style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "" });
+    l.was = it && P.count.boxId ? progQty(it.id, P.count.boxId) : 0;
+  });
+}
+function chooseCountBox(id, force = false) {
+  if (!force && countDirty() && !confirm("Leave this count? The lines you've typed haven't been saved.")) { $("pcBox").value = P.count.boxId; return false; }
+  const box = progBox(id);
+  P.count = { boxId: box ? box.id : "", lines: [] };
+  if (box) P.count.lines = P.stock.filter((s) => s.box_id === box.id && s.qty > 0 && progItem(s.item_id)).map((s) => progItem(s.item_id)).sort(byProgItem)
+    .map((it) => ({ item_id: it.id, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "", count: progQty(it.id, box.id), was: progQty(it.id, box.id) }));
+  $("pcName").value = ""; $("pcLocation").value = box?.location || "";
+  saveCountDraft(); renderCountBox();
+  return true;
+}
+$("pcBox").addEventListener("change", () => chooseCountBox($("pcBox").value));
+["pcName", "pcLocation"].forEach((id) => $(id).addEventListener("input", saveCountDraft));
+
+function renderCountBox() {
+  const c = P.count;
+  $("pcBox").innerHTML = `<option value="">New box…</option>` + P.boxes.slice().sort((a, b) => (b.active - a.active) || byBoxName(a, b))
+    .map((b) => `<option value="${b.id}">${esc(b.name)} (${pieces(boxPieces(b.id))}${b.active ? "" : ", hidden"})</option>`).join("");
+  $("pcBox").value = c.boxId;
+  $("pcNameField").style.display = c.boxId ? "none" : "";
+  const styles = new Map(); P.items.forEach((i) => { if (!styles.has(i.style_no)) styles.set(i.style_no, i.name); });
+  $("pcStyles").innerHTML = [...styles].map(([s, n]) => `<option value="${esc(s)}">${esc(n)}</option>`).join("");
+  fillStyleLists();
+  $("pcTable").querySelector("tbody").innerHTML = c.lines.length ? c.lines.map((l, n) => `<tr><td>${esc(l.style_no)}</td>
+      <td>${esc(progName(l))}${l.item_id ? "" : ' <span class="pill ok">New item</span>'}</td><td>${esc(l.size || "")}</td>
+      <td class="num"><input type="number" min="0" inputmode="numeric" value="${l.count}" data-ci="${n}" aria-label="How many ${esc(progLabel(l))} in this box">${l.was > 0 && l.was !== l.count ? `<div class="was">was ${l.was}</div>` : ""}</td>
+      <td class="actions">${l.was > 0 ? `<button class="btn small" data-cgive="${n}">Give out</button>` : `<button class="btn small" data-cdel="${n}">Remove</button>`}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="empty">${c.boxId ? "This box is empty. Add what's in it above." : "No lines yet. Add the first one above."}</td></tr>`;
+  renderCountTotal();
+}
+function renderCountTotal() {
+  const n = P.count.lines.reduce((a, l) => a + l.count, 0);
+  $("pcTotal").textContent = `${pieces(n)} in this box`;
+  $("pcSaveBtn").disabled = !P.count.lines.length || P.saving;
+}
+// Colours and sizes already used for the style being typed, and its name.
+function fillStyleLists() {
+  const same = P.items.filter((i) => i.style_no.toUpperCase() === $("pcStyle").value.trim().toUpperCase());
+  const uniq = (list) => [...new Set(list.filter(Boolean))];
+  $("pcColors").innerHTML = uniq((same.length ? same : P.items).map((i) => i.color)).map((v) => `<option value="${esc(v)}">`).join("");
+  $("pcSizes").innerHTML = uniq(P.items.slice().sort(bySize).map((i) => i.size)).map((v) => `<option value="${esc(v)}">`).join("");
+  return same;
+}
+let pcAutoName = "";   // the name the app filled in, so it's replaced when the style changes but a typed one isn't
+$("pcStyle").addEventListener("input", () => {
+  const same = fillStyleLists(), box = $("pcProdName");
+  if (same.length && (!box.value.trim() || box.value === pcAutoName)) { box.value = same[0].name; pcAutoName = same[0].name; }
+  else if (!same.length && box.value === pcAutoName) { box.value = ""; pcAutoName = ""; }
+});
+function addCountLine() {
+  const style = $("pcStyle").value.trim().toUpperCase(), color = $("pcColor").value.trim(), n = parseInt($("pcCount").value);
+  let size = $("pcSize").value.trim(); if (/^[a-z0-9]{1,4}$/i.test(size)) size = size.toUpperCase();   // m → M, 2xl → 2XL
+  const name = $("pcProdName").value.trim();
+  if (!style) { $("pcStyle").focus(); return toast("Enter the style number.", true); }
+  const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(style, color, size));
+  if (!it && !name) { $("pcProdName").focus(); return toast("Enter the product name.", true); }
+  if (isNaN(n) || n < 0 || n > 999999) { $("pcCount").focus(); return toast("Enter how many are in the box.", true); }
+  const line = P.count.lines.find((l) => progKey(l.style_no, l.color, l.size) === progKey(style, color, size));
+  if (line) { line.count += n; toast(`${progLabel(line)} was already on the list: now ${line.count}`); }
+  else P.count.lines.unshift(it
+    ? { item_id: it.id, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "", count: n, was: P.count.boxId ? progQty(it.id, P.count.boxId) : 0 }
+    : { item_id: null, style_no: style, name, color, size, count: n, was: 0 });
+  $("pcSize").value = ""; $("pcCount").value = "";
+  saveCountDraft(); renderCountBox(); $("pcSize").focus();
+}
+$("pcAddBtn").addEventListener("click", addCountLine);
+$("pcForm").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); addCountLine(); } });
+$("pcTable").addEventListener("input", (e) => {
+  const inp = e.target.closest("[data-ci]"); if (!inp) return;
+  const v = parseInt(inp.value); P.count.lines[+inp.dataset.ci].count = isNaN(v) || v < 0 ? 0 : v;
+  saveCountDraft(); renderCountTotal();
+});
+$("pcTable").addEventListener("change", (e) => { if (e.target.closest("[data-ci]")) renderCountBox(); });
+$("pcTable").addEventListener("click", (e) => {
+  const d = e.target.closest("[data-cdel]"); if (d) { P.count.lines.splice(+d.dataset.cdel, 1); saveCountDraft(); return renderCountBox(); }
+  const g = e.target.closest("[data-cgive]"); if (g) startGiveOut(P.count.lines[+g.dataset.cgive].item_id, P.count.boxId);
+});
+$("pcClearBtn").addEventListener("click", () => { if (chooseCountBox("")) $("pcName").focus(); });
+$("pcSaveBtn").addEventListener("click", async () => {
+  if (P.saving) return;
+  const c = P.count, name = $("pcName").value.trim(), location = $("pcLocation").value.trim();
+  if (!c.lines.length) return;
+  if (!c.boxId && !name) { $("pcName").focus(); return toast("Give the box a name, or pick one from the list.", true); }
+  if (!c.boxId && P.boxes.some((b) => b.name.trim().toLowerCase() === name.toLowerCase())) return toast(`There's already a box called ${name}. Pick it from the Box list to count it again, or give this one another name.`, true);
+  P.saving = true; renderCountTotal();   // a second tap can't save it twice (and a repeat would change nothing anyway)
+  const lines = c.lines.map((l) => (l.item_id ? { item_id: l.item_id, count: l.count } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size, count: l.count }));
+  let data, error;
+  try { ({ data, error } = await sb.rpc("program_count_box", { p_box: c.boxId ? { id: c.boxId, location } : { name, location }, p_lines: lines, p_test: S.testMode })); } catch (e) { error = e; }
+  P.saving = false;
+  if (error) { renderCountTotal(); return progFail(error, "Couldn't save the count"); }
+  P.count = { boxId: "", lines: [] };
+  // "Box 4" saved: offer "Box 5" next, unless it's taken.
+  const m = data.box_name.match(/^(.*?)(\d+)$/), next = m ? m[1] + (parseInt(m[2]) + 1) : "";
+  $("pcName").value = next && !P.boxes.some((b) => b.name.trim().toLowerCase() === next.toLowerCase()) ? next : "";
+  $("pcLocation").value = ""; $("pcStyle").value = ""; $("pcProdName").value = ""; $("pcColor").value = ""; pcAutoName = "";
+  saveCountDraft();
+  toast(`${data.box_name} saved: ${pieces(data.pieces)}${data.items_created ? `, ${data.items_created} new item${data.items_created === 1 ? "" : "s"}` : ""}`);
+  await loadProgram(); window.scrollTo(0, 0);
+});
+
+// Scan a box label: opens that box under Count a box.
+$("progScanBtn").addEventListener("click", startProgScanner);
+$("progScanStopBtn").addEventListener("click", stopProgScanner);
+async function startProgScanner() {
+  if (!isAdmin()) return;
+  if (!window.Html5Qrcode) return toast("Scanner library didn't load. Check your connection.", true);
+  $("progScanBtn").style.display = "none"; $("progScanArea").style.display = "";
+  try {
+    P.scanner = new Html5Qrcode("progReader");
+    await P.scanner.start({ facingMode: "environment" }, { fps: 10, qrbox: { width: 240, height: 240 } }, onProgScan, () => {});
+  } catch (e) {
+    await stopProgScanner();
+    toast("Couldn't open the camera. Allow camera access for this site.", true);
+  }
+}
+async function stopProgScanner() {
+  if (P.scanner) { try { await P.scanner.stop(); P.scanner.clear(); } catch (_) {} P.scanner = null; }
+  $("progScanArea").style.display = "none"; $("progScanBtn").style.display = "";
+}
+function onProgScan(code) {
+  const now = Date.now(), seen = P.lastScan;
+  P.lastScan = { code, t: now };
+  if ($("modalBg").classList.contains("open") || (code === seen.code && now - seen.t < 3000)) return;
+  const m = String(code).trim().match(BOX_CODE);
+  if (!m) return toast("That isn't a box label. Item labels are scanned on Check out.", true);
+  const box = P.boxes.find((b) => String(b.box_no) === m[1]);
+  if (!box) return toast(S.testMode ? "That box isn't a test box. Turn off test mode to count it." : "No box with that label. If it's a test box, turn on test mode.", true);
+  if (box.id === P.count.boxId) return;
+  if (navigator.vibrate) navigator.vibrate(60);
+  if (chooseCountBox(box.id)) { stopProgScanner(); toast(`${box.name}: ${pieces(boxPieces(box.id))}`); }
+}
+
+/* ---------- Give out ---------- */
+const giveCharge = () => document.querySelector('input[name="pgCharge"]:checked')?.value || "employee";
+// An employee pays the rounded employee price; a department is charged the cost. Blank when the item has none yet.
+function givePrice(it) {
+  const v = giveCharge() === "employee" ? it.employee_price : it.unit_cost;
+  return v == null ? "" : Number(v).toFixed(2);
+}
+function startGiveOut(itemId, boxId) { showProgSub("give"); addGiveLine(itemId, boxId); window.scrollTo(0, 0); }
+function addGiveLine(itemId, boxId) {
+  const it = progItem(itemId); if (!it) return;
+  const where = progWhere(itemId);
+  if (!where.length) return toast(`There are no ${progLabel(it)} left.`, true);
+  const box = where.find((w) => w.box.id === boxId) || where[0];
+  const line = P.give.lines.find((l) => l.item_id === itemId && l.box_id === box.box.id);
+  if (line) { if (line.qty >= box.qty) return toast(`Only ${box.qty} of ${progLabel(it)} in ${box.box.name}.`, true); line.qty++; }
+  else P.give.lines.push({ item_id: itemId, box_id: box.box.id, qty: 1, price: givePrice(it), typed: false });
+  if (!P.give.requestId) P.give.requestId = newRequestId();
+  $("pgList").style.display = "none"; $("pgSearch").value = "";
+  renderGive();
+}
+function renderGiveList() {
+  const words = $("pgSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean), el = $("pgList");
+  const hits = P.items.filter((i) => progOnHand(i.id) > 0 && words.every((w) => `${i.style_no} ${i.name} ${i.color || ""} ${i.size || ""}`.toLowerCase().includes(w)));
+  el.style.display = "";
+  el.innerHTML = hits.length ? hits.slice(0, 60).map((i) => `<button type="button" data-gadd="${i.id}"><strong>${esc(progLabel(i))}</strong> <span class="meta">· ${esc(i.style_no)} · ${progWhere(i.id).map((w) => `${esc(w.box.name)}: ${w.qty}`).join(", ")}</span></button>`).join("")
+    + (hits.length > 60 ? `<div class="empty">${hits.length - 60} more. Type more to narrow it down.</div>` : "")
+    : `<div class="empty">${P.items.length ? "Nothing in stock matches." : "Nothing counted yet."}</div>`;
+}
+$("pgSearch").addEventListener("input", renderGiveList);
+$("pgSearch").addEventListener("focus", renderGiveList);
+$("pgList").addEventListener("click", (e) => { const b = e.target.closest("[data-gadd]"); if (b) addGiveLine(b.dataset.gadd); });
+
+function renderGive() {
+  const depts = progDepts(), opts = `<option value="">Choose a department…</option>` + depts.map((d) => `<option value="${d.id}">${esc(deptLabel(d))}</option>`).join("");
+  ["pgDept", "pgChargeDept"].forEach((id) => { const cur = $(id).value; $(id).innerHTML = opts; $(id).value = depts.some((d) => d.id === cur) ? cur : ""; });
+  $("pgNames").innerHTML = P.recent.map((r) => `<option value="${esc(r.recipient_name)}">`).join("");
+  const type = giveCharge();
+  $("pgChargeDeptField").style.display = type === "department" ? "" : "none";
+  $("pgNotesLabel").textContent = type === "none" ? "Reason for no charge" : "Notes (optional)";
+  $("pgChargeHint").textContent = type === "employee" ? "The employee is charged each item's employee price."
+    : type === "department" ? "The department is charged each item's cost, which can differ from the employee price."
+    : "Nothing is charged. Say why, for example a replacement for a damaged one.";
+  $("pgPriceHead").style.display = type === "none" ? "none" : "";
+  $("pgTable").querySelector("tbody").innerHTML = P.give.lines.length ? P.give.lines.map((l, n) => {
+    const it = progItem(l.item_id), where = progWhere(l.item_id);
+    return `<tr><td>${esc(progLabel(it))}<div class="was">${esc(it.style_no)}</div></td>
+      <td><select data-gbox="${n}" aria-label="Box">${where.some((w) => w.box.id === l.box_id) ? "" : `<option value="${l.box_id}">${esc(progBox(l.box_id)?.name || "Box")} (0)</option>`}${where.map((w) => `<option value="${w.box.id}">${esc(w.box.name)} (${w.qty})</option>`).join("")}</select></td>
+      <td class="num"><input type="number" min="1" inputmode="numeric" value="${l.qty}" data-gqty="${n}" aria-label="How many"><div class="short" data-gshort="${n}"></div></td>
+      ${type === "none" ? "" : `<td class="num"><input type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.price)}" placeholder="0.00" data-gprice="${n}" aria-label="Price each"></td>`}
+      <td class="num" data-gtotal="${n}"></td>
+      <td class="actions"><button class="btn small" data-gdel="${n}">Remove</button></td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="empty">No items yet. Find one above, or use Give out on the Inventory list.</td></tr>`;
+  P.give.lines.forEach((l, n) => { const sel = $("pgTable").querySelector(`[data-gbox="${n}"]`); if (sel) sel.value = l.box_id; });
+  renderGiveTotals();
+}
+// Lines of one item from one box count together against what that box holds.
+function giveShort(l) {
+  const asked = P.give.lines.reduce((a, x) => a + (x.item_id === l.item_id && x.box_id === l.box_id ? x.qty : 0), 0), have = progQty(l.item_id, l.box_id);
+  return asked > have ? have : null;
+}
+function renderGiveTotals() {
+  const none = giveCharge() === "none"; let n = 0, total = 0, short = false;
+  P.give.lines.forEach((l, k) => {
+    const line = none ? 0 : l.qty * (Number(l.price) || 0), have = giveShort(l);
+    n += l.qty; total += line; if (have != null) short = true;
+    const t = $("pgTable").querySelector(`[data-gtotal="${k}"]`); if (t) t.textContent = none ? "No charge" : l.price === "" ? "" : money(line);
+    const s = $("pgTable").querySelector(`[data-gshort="${k}"]`); if (s) s.textContent = have != null ? `only ${have} in this box` : "";
+  });
+  $("pgCount").textContent = pieces(n); $("pgTotal").textContent = none ? "No charge" : money(total);
+  $("pgShort").style.display = short ? "" : "none";
+  $("pgShort").textContent = short ? "Some lines ask for more than their box holds. Lower the quantity, or pick another box." : "";
+  $("pgSaveBtn").disabled = !P.give.lines.length || short || P.saving;
+}
+$("pgChargeChoice").addEventListener("change", () => {
+  P.give.lines.forEach((l) => { if (!l.typed) l.price = givePrice(progItem(l.item_id)); });   // a price typed by hand stays
+  if (giveCharge() === "department" && !P.give.chargeDeptPicked) $("pgChargeDept").value = $("pgDept").value;
+  renderGive();
+});
+$("pgDept").addEventListener("change", () => { if (!P.give.chargeDeptPicked) $("pgChargeDept").value = $("pgDept").value; });
+$("pgChargeDept").addEventListener("change", () => { P.give.chargeDeptPicked = true; });
+// Someone who has received something before: their department is filled in.
+$("pgName").addEventListener("change", () => {
+  const r = P.recent.find((x) => x.recipient_name.trim().toLowerCase() === $("pgName").value.trim().toLowerCase());
+  if (r && !$("pgDept").value && progDepts().some((d) => d.id === r.recipient_department_id)) { $("pgDept").value = r.recipient_department_id; $("pgDept").dispatchEvent(new Event("change")); }
+});
+$("pgTable").addEventListener("input", (e) => {
+  const q = e.target.closest("[data-gqty]"), p = e.target.closest("[data-gprice]");
+  if (q) { const v = parseInt(q.value); P.give.lines[+q.dataset.gqty].qty = isNaN(v) || v < 1 ? 0 : v; }
+  if (p) { const l = P.give.lines[+p.dataset.gprice]; l.price = p.value.trim(); l.typed = true; }
+  if (q || p) renderGiveTotals();
+});
+$("pgTable").addEventListener("change", (e) => {
+  const b = e.target.closest("[data-gbox]");
+  if (b) {
+    const l = P.give.lines[+b.dataset.gbox], twin = P.give.lines.find((x) => x !== l && x.item_id === l.item_id && x.box_id === b.value);
+    if (twin) { twin.qty += l.qty; P.give.lines.splice(P.give.lines.indexOf(l), 1); } else l.box_id = b.value;   // two lines from one box become one
+    renderGive();
+  }
+});
+$("pgTable").addEventListener("click", (e) => { const d = e.target.closest("[data-gdel]"); if (d) { P.give.lines.splice(+d.dataset.gdel, 1); renderGive(); } });
+function clearGive() {
+  P.give = { requestId: null, lines: [], chargeDeptPicked: false };
+  ["pgName", "pgNotes", "pgSearch"].forEach((id) => { $(id).value = ""; }); $("pgDept").value = ""; $("pgChargeDept").value = "";
+  document.querySelector('input[name="pgCharge"][value="employee"]').checked = true;
+  $("pgList").style.display = "none";
+  renderGive();
+}
+$("pgClearBtn").addEventListener("click", clearGive);
+const CHARGE_WORDS = { employee: "Employee pays", department: "Department charge", none: "No charge" };
+$("pgSaveBtn").addEventListener("click", async () => {
+  if (P.saving || !P.give.lines.length) return;
+  const type = giveCharge(), name = $("pgName").value.trim(), notes = $("pgNotes").value.trim(), dept = $("pgDept").value, chargeDept = type === "department" ? $("pgChargeDept").value : null;
+  if (!name) { $("pgName").focus(); return toast("Enter who received it.", true); }
+  if (!dept) { $("pgDept").focus(); return toast("Choose their department.", true); }
+  if (type === "department" && !chargeDept) { $("pgChargeDept").focus(); return toast("Choose the department to charge.", true); }
+  if (type === "none" && !notes) { $("pgNotes").focus(); return toast("Give a reason for no charge.", true); }
+  if (P.give.lines.some((l) => !(l.qty >= 1))) return toast("Enter how many of each item.", true);
+  if (type !== "none" && P.give.lines.some((l) => l.price === "" || isNaN(Number(l.price)) || Number(l.price) < 0)) return toast("Enter a price for every item. Use 0 only if that's really the price.", true);
+  // What is sent is fixed here, and the note afterwards is drawn from what the database says it recorded.
+  P.saving = true; renderGiveTotals();
+  const give = { recipient_name: name, recipient_department_id: dept, charge_type: type, charge_department_id: chargeDept, notes };
+  const lines = P.give.lines.map((l) => ({ item_id: l.item_id, box_id: l.box_id, qty: l.qty, unit_price: type === "none" ? null : Number(l.price) }));
+  let data, error;
+  // The same request id goes with every try of this give-out, so a retry after a lost connection can't record it twice.
+  try { ({ data, error } = await sb.rpc("program_give_out", { p_request_id: P.give.requestId, p_give: give, p_lines: lines, p_test: S.testMode })); } catch (e) { error = e; }
+  P.saving = false;
+  if (error) { progFail(error, "Give-out not recorded"); await loadProgram(); return; }   // fresh counts show which line is short
+  const saved = data.give_outs || [], n = saved.reduce((a, g) => a + g.qty, 0), total = saved.reduce((a, g) => a + g.qty * Number(g.unit_price), 0);
+  const first = saved[0] || give, paying = S.departments.find((d) => d.id === first.charge_department_id);
+  clearGive();
+  await loadProgram(); window.scrollTo(0, 0);
+  openModal(`<div class="co-done"><strong>✓ Given out</strong><div class="sub">${pieces(n)} to ${esc(first.recipient_name)} · ${esc(fmtWhen(first.given_at || new Date().toISOString()))}</div></div>
+    ${data.already_saved ? `<p class="hint">This give-out had already been recorded, so nothing was added a second time.</p>` : ""}
+    <div class="table-wrap"><table><tbody>${saved.map((g) => { const it = progItem(g.item_id); return `<tr><td>${esc(it ? progLabel(it) : "Item")}<div class="sub">${esc(progBox(g.box_id)?.name || "")}</div></td><td class="num">${g.qty}</td><td class="num">${g.charge_type === "none" ? "No charge" : money(g.qty * Number(g.unit_price))}</td></tr>`; }).join("")}</tbody></table></div>
+    <div class="summary"><span>${esc(CHARGE_WORDS[first.charge_type])}${paying ? `: ${esc(deptLabel(paying))}` : ""}</span><span>${first.charge_type === "none" ? "" : money(total)}</span></div>
+    ${first.notes ? `<p class="hint" style="margin-top:8px">${first.charge_type === "none" ? "Reason" : "Notes"}: ${esc(first.notes)}</p>` : ""}
+    <p class="hint" style="margin-top:8px">To fix it, use Undo under Give-outs and record it again.</p>
+    <div class="btn-row"><button class="btn primary block" onclick="closeModal()">Done</button></div>`);
+});
+
+/* ---------- Give-outs: history and CSV ---------- */
+async function loadProgHistory() {
+  const from = $("phFrom").value, to = $("phTo").value;
+  if (!from || !to || from > to) return toast("Choose a From and To date.", true);
+  const start = new Date(from + "T00:00:00"), end = new Date(to + "T00:00:00"); end.setDate(end.getDate() + 1);
+  const test = S.testMode;
+  const { data, error } = await fetchAll(() => sb.from("program_give_outs").select("*").eq("is_test", test).gte("given_at", start.toISOString()).lt("given_at", end.toISOString()).order("given_at", { ascending: false }).order("id"));
+  if (test !== S.testMode) return;
+  if (error) return progFail(error, "Couldn't load the give-outs");
+  P.history = { from, to, test, rows: data };
+  renderProgHistory();
+}
+const giveDept = (id) => S.departments.find((d) => d.id === id);
+function historyRows() {
+  const type = $("phCharge").value, words = $("phSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return P.history.rows.filter((g) => {
+    const it = progItem(g.item_id) || {};
+    return (!type || g.charge_type === type) && words.every((w) => `${g.recipient_name} ${it.style_no || ""} ${it.name || ""} ${it.color || ""} ${it.size || ""}`.toLowerCase().includes(w));
+  });
+}
+function renderProgHistory() {
+  const rows = historyRows(), sum = (t) => rows.filter((g) => g.charge_type === t).reduce((a, g) => a + g.qty * Number(g.unit_price), 0);
+  const free = rows.filter((g) => g.charge_type === "none").reduce((a, g) => a + g.qty, 0);
+  $("phSummary").textContent = rows.length ? `${pieces(rows.reduce((a, g) => a + g.qty, 0))} given out. Employees pay ${money(sum("employee"))}, departments are charged ${money(sum("department"))}${free ? `, and ${pieces(free)} at no charge` : ""}.` : "";
+  $("phCsvBtn").disabled = !rows.length;
+  $("phTable").querySelector("tbody").innerHTML = rows.length ? rows.map((g) => {
+    const it = progItem(g.item_id), rd = giveDept(g.recipient_department_id), cd = giveDept(g.charge_department_id);
+    return `<tr><td>${esc(fmtWhen(g.given_at))}</td><td>${esc(g.recipient_name)}<div class="sub">${esc(deptLabel(rd))}</div></td>
+      <td>${esc(it ? progLabel(it) : "Deleted item")}<div class="sub">${esc(it?.style_no || "")}</div></td><td>${esc(progBox(g.box_id)?.name || "")}</td><td class="num">${g.qty}</td>
+      <td>${g.charge_type === "department" ? `Dept ${esc(deptLabel(cd))}` : CHARGE_WORDS[g.charge_type]}</td>
+      <td class="num">${g.charge_type === "none" ? "" : money(g.unit_price)}</td><td class="num">${g.charge_type === "none" ? "" : money(g.qty * Number(g.unit_price))}</td>
+      <td>${esc(g.notes || "")}</td><td>${esc(userName(g.entered_by))}</td><td class="actions"><button class="btn small" data-gundo="${g.id}">Undo</button></td></tr>`;
+  }).join("") : `<tr><td colspan="11" class="empty">${P.history.rows.length ? "No give-outs match." : `No ${S.testMode ? "test " : ""}give-outs between ${esc(P.history.from)} and ${esc(P.history.to)}.`}</td></tr>`;
+}
+$("phRunBtn").addEventListener("click", loadProgHistory);
+$("phCharge").addEventListener("change", () => { if (P.history) renderProgHistory(); });
+$("phSearch").addEventListener("input", () => { if (P.history) renderProgHistory(); });
+$("phTable").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-gundo]"); if (!b || b.disabled) return;
+  const g = P.history.rows.find((x) => x.id === b.dataset.gundo), it = g && progItem(g.item_id); if (!g) return;
+  if (!confirm(`Undo this give-out? ${g.qty} of ${it ? progLabel(it) : "the item"} to ${g.recipient_name} will be deleted, and the ${g.qty === 1 ? "piece goes" : "pieces go"} back in ${progBox(g.box_id)?.name || "the box"}.`)) return;
+  b.disabled = true;
+  const { error } = await sb.rpc("program_undo_give_out", { p_id: g.id });
+  if (error) { b.disabled = false; progFail(error, "Couldn't undo it"); } else toast("Give-out undone");
+  await loadProgram(); await loadProgHistory();
+});
+$("phCsvBtn").addEventListener("click", () => {
+  if (!P.history) return;
+  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [["Date", "Recipient", "Recipient dept code", "Recipient department", "Charge type", "Charged to dept code", "Charged to department", "Style number", "Item", "Colour", "Size", "Program year", "Qty", "Unit price", "Total", "Box", "Notes", "Entered by"].map(cell).join(",")];
+  historyRows().forEach((g) => {
+    const it = progItem(g.item_id) || {}, rd = giveDept(g.recipient_department_id) || {}, cd = giveDept(g.charge_department_id) || {};
+    lines.push([new Date(g.given_at).toLocaleDateString(), g.recipient_name, rd.code, rd.name, CHARGE_WORDS[g.charge_type], cd.code, cd.name, it.style_no, it.name, it.color, it.size, it.program_year,
+      g.qty, Number(g.unit_price).toFixed(2), (g.qty * Number(g.unit_price)).toFixed(2), progBox(g.box_id)?.name, g.notes, userName(g.entered_by)].map(cell).join(","));
+  });
+  const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${P.history.test ? "TEST-" : ""}employee-apparel-give-outs-${P.history.from}-to-${P.history.to}.csv`; a.click(); URL.revokeObjectURL(a.href);
+});
+
+/* ---------- Boxes and labels ---------- */
+function renderProgBoxes() {
+  const ticked = new Set([...$("pbTable").querySelectorAll("input:checked")].map((i) => i.dataset.id));
+  const rows = P.boxes.slice().sort((a, b) => (b.active - a.active) || byBoxName(a, b));
+  $("pbTable").querySelector("tbody").innerHTML = rows.length ? rows.map((b) => `<tr><td><input type="checkbox" data-id="${b.id}" ${ticked.has(b.id) ? "checked" : ""} aria-label="Print a label for ${esc(b.name)}" style="width:20px;height:20px"></td>
+      <td><strong>${esc(b.name)}</strong>${b.active ? "" : ' <span class="pill off">Hidden</span>'}</td><td>${esc(b.location || "")}</td><td class="num">${boxPieces(b.id)}</td>
+      <td>${b.last_counted_at ? `${esc(shortDay(b.last_counted_at))}${userName(b.last_counted_by) ? ` by ${esc(userName(b.last_counted_by))}` : ""}` : "Never"}</td>
+      <td class="actions"><button class="btn small" data-bcount="${b.id}">Count</button><button class="btn small" data-bedit="${b.id}">Edit</button></td></tr>`).join("")
+    : `<tr><td colspan="6" class="empty">No ${S.testMode ? "test " : ""}boxes yet. Count a box to make the first one.</td></tr>`;
+  $("progTestPanel").style.display = S.testMode ? "" : "none";
+}
+$("pbAllBtn").addEventListener("click", () => $("pbTable").querySelectorAll("input[type=checkbox]").forEach((i) => (i.checked = true)));
+$("pbNoneBtn").addEventListener("click", () => $("pbTable").querySelectorAll("input[type=checkbox]").forEach((i) => (i.checked = false)));
+$("pbTable").addEventListener("click", (e) => {
+  const c = e.target.closest("[data-bcount]"); if (c) { if (chooseCountBox(c.dataset.bcount)) showProgSub("count"); return; }
+  const b = e.target.closest("[data-bedit]"); if (b) openProgBox(b.dataset.bedit);
+});
+function openProgBox(id) {
+  const b = progBox(id); if (!b) return;
+  const n = boxPieces(id);
+  openModal(`<h2>Edit box</h2><p class="hint">${pieces(n)} in it. Renaming a box doesn't change its label's scan code, but the label will show the old name until it's printed again.</p>
+    <div class="field"><label for="pxName">Name</label><input id="pxName" value="${esc(b.name)}" autocomplete="off"></div>
+    <div class="field"><label for="pxLocation">Where it's kept (optional)</label><input id="pxLocation" value="${esc(b.location || "")}" autocomplete="off"></div>
+    ${n <= 0 ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="pxHide" style="width:18px;height:18px" ${b.active ? "" : "checked"}>Hide this box (it's empty). Counting into it again brings it back.</label>` : ""}
+    <div class="btn-row"><button class="btn primary" id="pxSave">Save changes</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
+  $("pxSave").addEventListener("click", async () => {
+    const row = { name: $("pxName").value.trim(), location: $("pxLocation").value.trim() || null };
+    if ($("pxHide")) row.active = !$("pxHide").checked;
+    if (!row.name) return toast("The box needs a name.", true);
+    const btn = $("pxSave"); if (btn.disabled) return; btn.disabled = true;
+    const { error } = await sb.from("program_boxes").update(row).eq("id", id);
+    if (error) { btn.disabled = false; return error.code === "23505" ? toast(`There's already a box called ${row.name}.`, true) : progFail(error, "Couldn't save the box"); }
+    closeModal(); toast("Box saved"); await loadProgram();
+  });
+}
+// A box label: the scan code, the box's name large, where it's kept, and the code in words. Same sheet and fit as item labels.
+function boxLabel(b) {
+  const l = document.createElement("div"); l.className = "label";
+  const qr = document.createElement("div"); qr.className = "qr"; l.appendChild(qr);
+  const t = document.createElement("div"); t.className = "t";
+  t.innerHTML = `<div class="n">${esc(b.name)}</div><div class="lrow">${b.location ? `<span class="c">${esc(b.location)}</span>` : ""}</div><div class="k">Employee Apparel · RXBOX-${b.box_no}</div>`;
+  l.appendChild(t); return l;
+}
+$("pbPrintBtn").addEventListener("click", async () => {
+  const want = [...$("pbTable").querySelectorAll("input:checked")].map((i) => progBox(i.dataset.id)).filter(Boolean);
+  if (!want.length) return toast("Tick at least one box.", true);
+  const sheet = $("labelSheet"); sheet.innerHTML = ""; sheet.classList.add("measuring");
+  const fit = {};
+  try {
+    if (document.fonts) await document.fonts.ready;
+    const probe = document.createElement("div"); probe.className = "sheet"; sheet.appendChild(probe);
+    want.forEach((b) => { const l = boxLabel(b); probe.appendChild(l); fit[b.id] = measureLabel(l); l.remove(); });
+  } finally { sheet.innerHTML = ""; sheet.classList.remove("measuring"); }
+  for (let p = 0; p < want.length; p += 30) {
+    const pg = document.createElement("div"); pg.className = "sheet";
+    want.slice(p, p + 30).forEach((b) => {
+      const l = boxLabel(b);
+      new QRCode(l.querySelector(".qr"), { text: `RXBOX-${b.box_no}`, width: 79, height: 79, correctLevel: QRCode.CorrectLevel.M });
+      setLabelFit(l.querySelector(".t"), fit[b.id] || LABEL_FULL);
+      pg.appendChild(l);
+    });
+    sheet.appendChild(pg);
+  }
+  setTimeout(() => window.print(), 300);
+});
+$("progClearTestBtn").addEventListener("click", async () => {
+  if (!S.testMode) return;
+  if (!P.boxes.length && !P.items.length) return toast("There's no Employee Apparel test data to clear.");
+  if (!confirm(`Delete every test box (${P.boxes.length}), test item (${P.items.length}) and test give-out in Employee Apparel? Real stock isn't touched.`)) return;
+  const btn = $("progClearTestBtn"); btn.disabled = true;
+  const { error } = await sb.rpc("program_clear_test");
+  btn.disabled = false;
+  if (error) return progFail(error, "Couldn't clear the test data");
+  resetProgram(); toast("Employee Apparel test data cleared");
+  await loadProgram();
+});
+
+/* =========================================================
    ADMIN: DELETE (only for inactive records with no history)
    ========================================================= */
 async function countRefs(table, col, id) {
@@ -2705,12 +3425,14 @@ async function setTestMode(on) {
   if (!S.testMode && S.viewAsCheckout) return setViewAs(false, false);   // viewing as Check Out only happens in test mode
   // Nothing carries over, so a cart, half-done receive or report from one side can't be finished on the other.
   S.cart = []; S.coFor = null; S.rcvItem = null; S.ai = null; S.aiDoc = null; S.report = null;
+  resetProgram();   // an Employee Apparel count or give-out in progress doesn't carry over either
   $("pickArea").style.display = "none"; $("rcvList").style.display = "none";
   $("rcvSearch").value = ""; $("rcvChosen").textContent = ""; $("rcvCost").value = ""; $("confirmReceiveBtn").disabled = true;
   $("aiReview").style.display = "none"; $("aiReview").innerHTML = "";
   $("reportOut").innerHTML = `<div class="empty">Choose a date range and run the report.</div>`; $("csvBtn").disabled = true;
   await loadRefs(); populateReportDepts();
   if ($("view-inventory").classList.contains("active")) loadActivity();
+  if ($("view-program").classList.contains("active")) loadProgram();
   toast(S.testMode ? "Test mode on: only test data is shown" : "Test mode off");
 }
 $("testToggleBtn").addEventListener("click", () => setTestMode(!S.testMode));
@@ -2725,6 +3447,7 @@ async function setViewAs(on, keepTest = true) {
     if (S.testMode) sessionStorage.setItem(TEST_MODE_KEY, "1"); else sessionStorage.removeItem(TEST_MODE_KEY);
   } catch (_) {}
   S.cart = []; S.coFor = null; S.rcvItem = null; S.ai = null; S.aiDoc = null; S.report = null;
+  resetProgram();
   $("pickArea").style.display = "none";
   applyRole();
   await loadRefs(); populateReportDepts();
@@ -3193,13 +3916,13 @@ function openSetActive(u) {
    ========================================================= */
 // Each commit stamps <meta name="app-version">. The page checks the live copy on start, whenever the app comes back to
 // the front, and every 5 minutes while it's showing. When the version differs it reloads straight away, unless
-// someone is mid-task (items in the check out cart, a dialog open, a scanner on, a packing slip or invoice under review, or typing), in which case it shows
+// someone is mid-task (items in the check out cart, a dialog open, a scanner on, a packing slip or invoice under review, an Employee Apparel count or give-out in progress, or typing), in which case it shows
 // a "Reload" bar and reloads by itself the next time the app is put away and reopened with nothing in progress.
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || "";
 const RELOADED_FOR_KEY = "apparel.reloadedFor";
 let newVersion = "";
 const arrivedFor = new URLSearchParams(location.search).get("v") || "";   // set when this page is itself the result of an update reload
-const midTask = () => !!(S.cart.length || S.scanner || S.invScanner || S.rcvItem || S.ai || $("modalBg").classList.contains("open") ||
+const midTask = () => !!(S.cart.length || S.scanner || S.invScanner || S.rcvItem || S.ai || progBusy() || $("modalBg").classList.contains("open") ||
   (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value));
 function reloadToNewVersion() {
   try { sessionStorage.setItem(RELOADED_FOR_KEY, newVersion); } catch (_) {}
