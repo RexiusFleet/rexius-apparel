@@ -81,7 +81,7 @@ test("an inactive user, and a login that isn't an app user, see nothing and can 
   await tx("receive", 10);
   const stranger = (await s.one("insert into auth.users (email) values ('other-app@example.com') returning id")).id;   // a login from the other app in the shared project
   for (const who of [gone, stranger]) await s.as(who, async () => {
-    for (const t of ["items", "inventory", "departments", "transactions", "invoices", "vendor_aliases", "cost_updates", "coding_reports", "coding_report_lines", "overflow_moves", "low_stock_alerts", "program_boxes", "program_items", "program_moves", "program_give_outs", "program_stock"])
+    for (const t of ["items", "inventory", "departments", "transactions", "invoices", "vendor_aliases", "cost_updates", "coding_reports", "coding_report_lines", "overflow_moves", "low_stock_alerts", "program_items", "program_moves", "program_give_outs", "program_stock"])
       assert.equal((await s.q(`select 1 from apparel.${t}`)).length, 0, `${t} is hidden`);
     assert.match(await s.fails(() => s.q("insert into apparel.transactions (type, item_id, qty_change, department_id, performed_by) values ('checkout', $1, -1, $2, $3)", [item, dept20, who])), /row-level security/);
   });
@@ -915,7 +915,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when these files are run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210120000_employee_apparel_program"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210180000_employee_apparel_no_boxes"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -966,31 +966,32 @@ test("the old packing slip file run again undoes both checks, and the two newer 
 
 /* ---------------- Employee Apparel Program ---------------- */
 
-// Made-up styles: a polo and a fleece. count() and give() act as the signed-in admin.
+// Made-up styles: a polo and a fleece. add(), setCount() and give() act as the signed-in admin.
 async function programSetup() {
   const base = await setup();
   const { s, admin, dept20 } = base;
   await s.login(admin);
-  const count = async (box, lines, test = false) => (await s.one("select apparel.program_count_box($1, $2, $3) r", [box, lines, test])).r;
-  const polo = (size, n, extra = {}) => ({ style_no: "zz100", name: "Sample Polo", color: "Navy", size, count: n, ...extra });
-  const stock = async () => Object.fromEntries((await s.q(`select b.name || '/' || i.size as k, st.qty from apparel.program_stock st
-    join apparel.program_items i on i.id = st.item_id join apparel.program_boxes b on b.id = st.box_id`)).map((r) => [r.k, r.qty]));
-  const itemId = async (size, test = false) => (await s.one("select id from apparel.program_items where size = $1 and is_test = $2", [size, test])).id;
-  const boxId = async (name, test = false) => (await s.one("select id from apparel.program_boxes where name = $1 and is_test = $2", [name, test])).id;
   let seq = 0;
+  const nextId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
+  const add = async (lines, { request, test = false } = {}) => (await s.one("select apparel.program_add_stock($1, $2, $3) r", [request || nextId(), lines, test])).r;
+  const polo = (size, n, extra = {}) => ({ style_no: "zz100", name: "Sample Polo", color: "Navy", size, qty: n, ...extra });
+  const stock = async () => Object.fromEntries((await s.q("select i.size, st.qty from apparel.program_stock st join apparel.program_items i on i.id = st.item_id")).map((r) => [r.size, r.qty]));
+  const itemId = async (size, test = false) => (await s.one("select id from apparel.program_items where size = $1 and is_test = $2", [size, test])).id;
+  const setCount = async (id, n, notes = null) => (await s.one("select apparel.program_set_count($1, $2, $3) r", [id, n, notes])).r;
   const give = async (give, lines, { request, test = false } = {}) => (await s.one("select apparel.program_give_out($1, $2, $3, $4) r",
-    [request || `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, { recipient_name: "Jo Sample", recipient_department_id: dept20, charge_type: "employee", ...give }, lines, test])).r;
-  return { ...base, count, polo, stock, itemId, boxId, give };
+    [request || nextId(), { recipient_name: "Jo Sample", recipient_department_id: dept20, charge_type: "employee", ...give }, lines, test])).r;
+  return { ...base, add, polo, stock, itemId, setCount, give };
 }
 
-test("Employee Apparel: only admins can read it, and the page can change nothing but item and box details", async () => {
-  const { s, admin, pat, count, polo, itemId, boxId } = await programSetup();
-  await count({ name: "Box 1" }, [polo("M", 3)]);
-  const item = await itemId("M"), box = await boxId("Box 1");
+test("Employee Apparel: only admins can read it, and the page can change nothing but item details", async () => {
+  const { s, admin, pat, add, polo, itemId } = await programSetup();
+  await add([polo("M", 3)]);
+  const item = await itemId("M");
   await s.as(pat, async () => {
-    for (const t of ["program_boxes", "program_items", "program_moves", "program_give_outs", "program_stock"])
+    for (const t of ["program_items", "program_moves", "program_give_outs", "program_stock"])
       assert.equal((await s.q(`select 1 from apparel.${t}`)).length, 0, `${t} is hidden from checkout users`);
-    assert.match(await s.fails(() => s.q("select apparel.program_count_box($1, $2)", [{ name: "Box 9" }, [polo("L", 1)]])), /Only admins/);
+    assert.match(await s.fails(() => s.q("select apparel.program_add_stock(gen_random_uuid(), $1)", [[polo("L", 1)]])), /Only admins/);
+    assert.match(await s.fails(() => s.q("select apparel.program_set_count($1, 9)", [item])), /Only admins/);
     assert.match(await s.fails(() => s.q("select apparel.program_give_out(gen_random_uuid(), $1, $2)", [{}, []])), /Only admins/);
     assert.match(await s.fails(() => s.q("select apparel.program_undo_give_out(gen_random_uuid())")), /Only admins/);
     assert.match(await s.fails(() => s.q("select apparel.program_clear_test()")), /Only admins/);
@@ -999,138 +1000,176 @@ test("Employee Apparel: only admins can read it, and the page can change nothing
   await s.as(admin, async () => {
     assert.equal((await s.q("select 1 from apparel.program_stock")).length, 1, "admins see the stock");
     assert.equal((await s.q("update apparel.program_items set employee_price = 25, unit_cost = 23.4 where id = $1 returning id", [item])).length, 1, "prices can be edited");
-    assert.equal((await s.q("update apparel.program_boxes set location = 'Shelf A' where id = $1 returning id", [box])).length, 1, "a box can be edited");
     assert.match(await s.fails(() => s.q("update apparel.program_items set is_test = true where id = $1", [item])), /permission denied/, "never the test flag");
     assert.match(await s.fails(() => s.q("insert into apparel.program_items (style_no, name) values ('A', 'B')")), /permission denied/);
-    assert.match(await s.fails(() => s.q("insert into apparel.program_moves (item_id, box_id, qty_change, kind) values ($1, $2, 50, 'count')", [item, box])), /permission denied/, "stock only changes through the functions");
+    assert.match(await s.fails(() => s.q("insert into apparel.program_moves (item_id, qty_change, kind) values ($1, 50, 'count')", [item])), /permission denied/, "stock only changes through the functions");
     assert.match(await s.fails(() => s.q("delete from apparel.program_moves")), /permission denied/);
     assert.match(await s.fails(() => s.q("delete from apparel.program_give_outs")), /permission denied/);
     assert.match(await s.fails(() => s.q("update apparel.program_give_outs set unit_price = 0")), /permission denied/);
   });
 });
 
-test("Employee Apparel: counting a box makes the box and its items, sets counts, and saving it twice changes nothing", async () => {
-  const { s, admin, count, polo, stock } = await programSetup();
-  const first = await count({ name: " Box 1 ", location: "Shelf A" }, [polo("M", 3), polo("L", 2), { style_no: "ZZ200", name: "Sample Fleece", size: "L", count: 0 }]);
-  assert.deepEqual({ name: first.box_name, made: first.items_created, changed: first.lines_changed, pieces: first.pieces }, { name: "Box 1", made: 3, changed: 2, pieces: 5 });
-  assert.deepEqual(await stock(), { "Box 1/M": 3, "Box 1/L": 2 });
-  const item = await s.one("select style_no, name, color, size, is_test, created_by from apparel.program_items where size = 'M'");
-  assert.deepEqual(item, { style_no: "ZZ100", name: "Sample Polo", color: "Navy", size: "M", is_test: false, created_by: admin }, "style numbers are stored in capitals");
-  const box = await s.one("select location, last_counted_by, last_counted_at is not null as counted from apparel.program_boxes");
-  assert.deepEqual(box, { location: "Shelf A", last_counted_by: admin, counted: true });
+test("Employee Apparel: counting adds to each item, makes new items, and the same save sent twice is added once", async () => {
+  const { s, admin, add, polo, stock } = await programSetup();
+  const request = "22222222-2222-4222-8222-222222222222";
+  const lines = [polo("M", 3), polo("L", 2), { style_no: "ZZ200", name: "Sample Fleece", size: "XL", qty: 0 }];
+  assert.deepEqual(await add(lines, { request }), { already_saved: false, items_created: 3, pieces: 5 });
+  assert.deepEqual(await stock(), { M: 3, L: 2 });
+  const item = await s.one("select style_no, name, color, size, is_test, created_by, last_counted_by from apparel.program_items where size = 'M'");
+  assert.deepEqual(item, { style_no: "ZZ100", name: "Sample Polo", color: "Navy", size: "M", is_test: false, created_by: admin, last_counted_by: admin }, "style numbers are stored in capitals");
 
-  // The same count again: nothing new. The box is found by name whatever the capitals, the item by style, colour and size.
-  const again = await count({ name: "box 1" }, [polo("m", 3, { style_no: " ZZ100 ", color: "navy", name: "Typed differently" }), polo("L", 2)]);
-  assert.deepEqual({ made: again.items_created, changed: again.lines_changed, pieces: again.pieces }, { made: 0, changed: 0, pieces: 5 });
-  assert.equal((await s.one("select count(*)::int n from apparel.program_moves")).n, 2);
-  assert.equal((await s.one("select count(*)::int n from apparel.program_boxes")).n, 1);
-  assert.equal((await s.one("select location from apparel.program_boxes")).location, "Shelf A", "a count that sends no location keeps it");
+  // A second tap, or a retry: nothing more is added.
+  assert.deepEqual(await add(lines, { request }), { already_saved: true, items_created: 0, pieces: 5 });
+  assert.deepEqual(await stock(), { M: 3, L: 2 });
 
-  // A recount sets the number, up or down, and leaves items it doesn't list alone.
-  await count({ id: first.box_id }, [polo("M", 1)]);
-  assert.deepEqual(await stock(), { "Box 1/M": 1, "Box 1/L": 2 });
-  // The same item in a second box is counted separately.
-  await count({ name: "Box 2" }, [polo("M", 4)]);
-  assert.deepEqual(await stock(), { "Box 1/M": 1, "Box 1/L": 2, "Box 2/M": 4 });
+  // The same item found again (another box) adds on. It is found by style, colour and size whatever the capitals,
+  // and two lines for one item are added together.
+  const more = await add([polo("m", 4, { style_no: " zz100 ", color: "navy", name: "Typed differently" }), polo("M", 1)]);
+  assert.deepEqual(more, { already_saved: false, items_created: 0, pieces: 5 });
+  assert.deepEqual(await stock(), { M: 8, L: 2 });
   assert.equal((await s.one("select count(*)::int n from apparel.program_items")).n, 3);
+  assert.equal((await s.one("select name from apparel.program_items where size = 'M'")).name, "Sample Polo", "an item's name isn't changed by a count");
 
-  assert.match(await s.fails(() => count({ name: "Box 3" }, [polo("M", 1), polo("m", 2)])), /listed twice/);
-  assert.match(await s.fails(() => count({ name: "Box 3" }, [polo("M", -1)])), /count of 0 or more/);
-  assert.match(await s.fails(() => count({ name: "Box 3" }, [{ style_no: "ZZ300", size: "S", count: 1 }])), /needs a product name/);
-  assert.match(await s.fails(() => count({ name: "Box 3" }, [{ name: "No style", count: 1 }])), /needs a style number/);
-  assert.match(await s.fails(() => count({ name: " " }, [polo("M", 1)])), /Give the box a name/);
-  assert.equal((await s.one("select count(*)::int n from apparel.program_boxes where name = 'Box 3'")).n, 0, "a refused count leaves nothing behind");
+  assert.match(await s.fails(() => add([polo("M", -1)])), /number of 0 or more/);
+  assert.match(await s.fails(() => add([{ style_no: "ZZ300", size: "S", qty: 1 }])), /needs a product name/);
+  assert.match(await s.fails(() => add([{ name: "No style", qty: 1 }])), /needs a style number/);
+  assert.match(await s.fails(() => add([])), /nothing to save/);
+  assert.match(await s.fails(() => add([polo("S", 2), { name: "No style", qty: 1 }])), /needs a style number/);
+  assert.equal((await s.one("select count(*)::int n from apparel.program_items where size = 'S'")).n, 0, "a refused count leaves nothing behind");
 });
 
-test("Employee Apparel: a give-out records who and how it's charged, at the right price, and never takes more than the box holds", async () => {
-  const { s, admin, dept10, dept20, count, polo, stock, itemId, boxId, give } = await programSetup();
-  await count({ name: "Box 1" }, [polo("M", 5, { employee_price: 25, unit_cost: 23.4 }), polo("L", 2)]);
-  const m = await itemId("M"), l = await itemId("L"), box = await boxId("Box 1");
+test("Employee Apparel: Adjust sets an item's count, records only the difference, and saving it twice changes nothing", async () => {
+  const { s, admin, add, polo, stock, itemId, setCount } = await programSetup();
+  await add([polo("M", 5)]);
+  const m = await itemId("M");
+  assert.deepEqual(await setCount(m, 3, " two were damaged "), { before: 5, change: -2, on_hand: 3 });
+  assert.deepEqual(await setCount(m, 3), { before: 3, change: 0, on_hand: 3 });
+  assert.deepEqual(await s.q("select qty_change, notes, created_by from apparel.program_moves where kind = 'adjust'"), [{ qty_change: -2, notes: "two were damaged", created_by: admin }]);
+  assert.deepEqual(await stock(), { M: 3 });
+  assert.match(await s.fails(() => setCount(m, -1)), /actual count/);
+  // An item with none left can be hidden; counting some again brings it back.
+  await setCount(m, 0);
+  await s.q("update apparel.program_items set active = false where id = $1", [m]);
+  await setCount(m, 2);
+  assert.equal((await s.one("select active from apparel.program_items where id = $1", [m])).active, true);
+});
+
+test("Employee Apparel: a give-out records who and how it's charged, at the right price, and never gives out more than there are", async () => {
+  const { s, admin, dept10, dept20, add, polo, stock, itemId, give } = await programSetup();
+  await add([polo("M", 5, { employee_price: 25, unit_cost: 23.4 }), polo("L", 2)]);
+  const m = await itemId("M"), l = await itemId("L");
 
   // Employee pays the rounded employee price; a department is charged the cost.
-  const emp = await give({}, [{ item_id: m, box_id: box, qty: 2 }]);
+  const emp = await give({}, [{ item_id: m, qty: 2 }]);
   assert.equal(emp.already_saved, false);
   const g = emp.give_outs[0];
   assert.deepEqual({ name: g.recipient_name, dept: g.recipient_department_id, type: g.charge_type, charge: g.charge_department_id, price: Number(g.unit_price), qty: g.qty, by: g.entered_by, test: g.is_test },
     { name: "Jo Sample", dept: dept20, type: "employee", charge: null, price: 25, qty: 2, by: admin, test: false });
-  const dep = await give({ charge_type: "department", charge_department_id: dept10 }, [{ item_id: m, box_id: box, qty: 1 }]);
+  const dep = await give({ charge_type: "department", charge_department_id: dept10 }, [{ item_id: m, qty: 1 }]);
   assert.deepEqual({ charge: dep.give_outs[0].charge_department_id, price: Number(dep.give_outs[0].unit_price) }, { charge: dept10, price: 23.4 });
   // A price typed on the day wins; no charge is always 0 and needs a reason.
-  assert.equal(Number((await give({}, [{ item_id: m, box_id: box, qty: 1, unit_price: "20" }])).give_outs[0].unit_price), 20);
-  assert.match(await s.fails(() => give({ charge_type: "none" }, [{ item_id: m, box_id: box, qty: 1 }])), /reason for no charge/);
-  const free = await give({ charge_type: "none", notes: " Replacement for a torn one " }, [{ item_id: m, box_id: box, qty: 1, unit_price: 99 }]);
+  assert.equal(Number((await give({}, [{ item_id: m, qty: 1, unit_price: "20" }])).give_outs[0].unit_price), 20);
+  assert.match(await s.fails(() => give({ charge_type: "none" }, [{ item_id: m, qty: 1 }])), /reason for no charge/);
+  const free = await give({ charge_type: "none", notes: " Replacement for a torn one " }, [{ item_id: m, qty: 1, unit_price: 99 }]);
   assert.deepEqual({ price: Number(free.give_outs[0].unit_price), notes: free.give_outs[0].notes }, { price: 0, notes: "Replacement for a torn one" });
-  assert.deepEqual(await stock(), { "Box 1/L": 2 }, "all five M are gone");
+  assert.deepEqual(await stock(), { L: 2 }, "all five M are gone");
 
   // Never below zero: across the whole save, and nothing of a refused save is kept.
-  assert.match(await s.fails(() => give({}, [{ item_id: m, box_id: box, qty: 1, unit_price: 1 }])), /Only 0 of Sample Polo – Navy – M in Box 1/);
-  assert.match(await s.fails(() => give({}, [{ item_id: l, box_id: box, qty: 1, unit_price: 5 }, { item_id: l, box_id: box, qty: 2, unit_price: 5 }])), /Only 1 of Sample Polo – Navy – L in Box 1 \(asked for 2\)/);
-  assert.deepEqual(await stock(), { "Box 1/L": 2 });
+  assert.match(await s.fails(() => give({}, [{ item_id: m, qty: 1, unit_price: 1 }])), /Only 0 of Sample Polo – Navy – M on hand/);
+  assert.match(await s.fails(() => give({}, [{ item_id: l, qty: 1, unit_price: 5 }, { item_id: l, qty: 2, unit_price: 5 }])), /Only 1 of Sample Polo – Navy – L on hand \(asked for 2\)/);
+  assert.deepEqual(await stock(), { L: 2 });
   assert.equal((await s.one("select count(*)::int n from apparel.program_give_outs")).n, 4);
 
   // What has to be there.
-  const line = [{ item_id: l, box_id: box, qty: 1, unit_price: 5 }];
-  assert.match(await s.fails(() => give({}, [{ item_id: l, box_id: box, qty: 1 }])), /Enter a price for Sample Polo – Navy – L/, "no price on the item and none typed");
+  const line = [{ item_id: l, qty: 1, unit_price: 5 }];
+  assert.match(await s.fails(() => give({}, [{ item_id: l, qty: 1 }])), /Enter a price for Sample Polo – Navy – L/, "no price on the item and none typed");
   assert.match(await s.fails(() => give({ recipient_name: " " }, line)), /who received it/);
   assert.match(await s.fails(() => give({ recipient_department_id: null }, line)), /recipient's department/);
   assert.match(await s.fails(() => give({ charge_type: "department" }, line)), /department to charge/);
   assert.match(await s.fails(() => give({ charge_type: "gift" }, line)), /how it is charged/);
   assert.match(await s.fails(() => give({}, [])), /at least one item/);
-  assert.match(await s.fails(() => give({}, [{ item_id: l, box_id: box, qty: 0, unit_price: 5 }])), /how many/);
+  assert.match(await s.fails(() => give({}, [{ item_id: l, qty: 0, unit_price: 5 }])), /how many/);
   await s.q("update apparel.departments set active = false where id = $1", [dept10]);
   assert.match(await s.fails(() => give({ charge_type: "department", charge_department_id: dept10 }, line)), /Admin is inactive/);
 });
 
 test("Employee Apparel: the same give-out sent twice is saved once, and undo puts the pieces back", async () => {
-  const { s, count, polo, stock, itemId, boxId, give } = await programSetup();
-  await count({ name: "Box 1" }, [polo("M", 5, { employee_price: 25 })]);
-  const m = await itemId("M"), box = await boxId("Box 1");
+  const { s, add, polo, stock, itemId, give } = await programSetup();
+  await add([polo("M", 5, { employee_price: 25 })]);
+  const m = await itemId("M");
   const request = "11111111-1111-4111-8111-111111111111";
-  const a = await give({}, [{ item_id: m, box_id: box, qty: 2 }], { request });
-  const b = await give({}, [{ item_id: m, box_id: box, qty: 2 }], { request });
+  const a = await give({}, [{ item_id: m, qty: 2 }], { request });
+  const b = await give({}, [{ item_id: m, qty: 2 }], { request });
   assert.equal(b.already_saved, true);
   assert.equal(b.give_outs[0].id, a.give_outs[0].id, "the second save hands back the first");
-  assert.deepEqual(await stock(), { "Box 1/M": 3 });
+  assert.deepEqual(await stock(), { M: 3 });
   assert.equal((await s.one("select count(*)::int n from apparel.program_give_outs")).n, 1);
 
   const undone = (await s.one("select apparel.program_undo_give_out($1) r", [a.give_outs[0].id])).r;
   assert.equal(undone.qty, 2);
-  assert.deepEqual(await stock(), { "Box 1/M": 5 });
+  assert.deepEqual(await stock(), { M: 5 });
   assert.equal((await s.one("select count(*)::int n from apparel.program_moves where kind = 'give_out'")).n, 0);
   assert.match(await s.fails(() => s.q("select apparel.program_undo_give_out($1)", [a.give_outs[0].id])), /no longer exists/);
 });
 
 test("Employee Apparel: test and real stock are kept apart, and clearing test data leaves real data alone", async () => {
-  const { s, dept20, count, polo, stock, itemId, boxId, give } = await programSetup();
+  const { s, dept20, add, polo, stock, itemId, give } = await programSetup();
   const testDept = (await s.one("select id from apparel.departments where is_test limit 1")).id;
-  await count({ name: "Box 1" }, [polo("M", 5, { employee_price: 25 })]);
-  await count({ name: "Box 1" }, [polo("M", 9, { employee_price: 1 })], true);   // the same names on the test side are separate records
+  await add([polo("M", 5, { employee_price: 25 })]);
+  await add([polo("M", 9, { employee_price: 1 })], { test: true });   // the same style on the test side is a separate item
   assert.equal((await s.one("select count(*)::int n from apparel.program_items")).n, 2);
-  const real = { item: await itemId("M"), box: await boxId("Box 1") }, tst = { item: await itemId("M", true), box: await boxId("Box 1", true) };
+  const real = await itemId("M"), tst = await itemId("M", true);
 
-  assert.match(await s.fails(() => count({ id: tst.box }, [polo("M", 1)])), /test box/);
-  assert.match(await s.fails(() => count({ id: real.box }, [polo("M", 1)], true)), /real box/);
-  assert.match(await s.fails(() => give({}, [{ item_id: tst.item, box_id: tst.box, qty: 1 }])), /no longer exists/, "a test item outside test mode");
-  assert.match(await s.fails(() => give({}, [{ item_id: tst.item, box_id: tst.box, qty: 1 }], { test: true })), /real department/);
-  assert.match(await s.fails(() => give({ recipient_department_id: testDept }, [{ item_id: real.item, box_id: real.box, qty: 1 }])), /test department/);
-  await give({ recipient_department_id: testDept }, [{ item_id: tst.item, box_id: tst.box, qty: 2 }], { test: true });
-  await give({}, [{ item_id: real.item, box_id: real.box, qty: 1 }]);
+  assert.match(await s.fails(() => add([{ item_id: tst, qty: 1 }])), /no longer exists/, "a test item can't be counted outside test mode");
+  assert.match(await s.fails(() => give({}, [{ item_id: tst, qty: 1 }])), /no longer exists/, "or given out");
+  assert.match(await s.fails(() => give({}, [{ item_id: tst, qty: 1 }], { test: true })), /real department/);
+  assert.match(await s.fails(() => give({ recipient_department_id: testDept }, [{ item_id: real, qty: 1 }])), /test department/);
+  await give({ recipient_department_id: testDept }, [{ item_id: tst, qty: 2 }], { test: true });
+  await give({}, [{ item_id: real, qty: 1 }]);
 
-  const cleared = (await s.one("select apparel.program_clear_test() r")).r;
-  assert.deepEqual(cleared, { give_outs: 1, items: 1, boxes: 1 });
-  assert.deepEqual(await stock(), { "Box 1/M": 4 }, "the real box and its give-out are untouched");
+  assert.deepEqual((await s.one("select apparel.program_clear_test() r")).r, { give_outs: 1, items: 1 });
+  assert.deepEqual(await stock(), { M: 4 }, "the real item and its give-out are untouched");
   assert.deepEqual(await s.q("select is_test, recipient_department_id from apparel.program_give_outs"), [{ is_test: false, recipient_department_id: dept20 }]);
 });
 
 test("Employee Apparel: nothing it does reaches high-vis stock, reports or low-stock emails", async () => {
-  const { s, item, count, polo, itemId, boxId, give, onHand, tx } = await programSetup();
+  const { s, item, add, polo, itemId, give, setCount, onHand, tx } = await programSetup();
   await tx("receive", 4);
-  const before = await s.one("select (select count(*)::int from apparel.transactions) tx, (select count(*)::int from apparel.low_stock_alerts) alerts, (select count(*)::int from net.calls) calls, (select count(*)::int from apparel.items) items");
-  await count({ name: "Box 1" }, [polo("M", 2, { employee_price: 25 })]);
-  await give({}, [{ item_id: await itemId("M"), box_id: await boxId("Box 1"), qty: 2 }]);   // the box is now empty
-  const after = await s.one("select (select count(*)::int from apparel.transactions) tx, (select count(*)::int from apparel.low_stock_alerts) alerts, (select count(*)::int from net.calls) calls, (select count(*)::int from apparel.items) items");
-  assert.deepEqual(after, before);
+  const snap = () => s.one("select (select count(*)::int from apparel.transactions) tx, (select count(*)::int from apparel.low_stock_alerts) alerts, (select count(*)::int from net.calls) calls, (select count(*)::int from apparel.items) items");
+  const before = await snap();
+  await add([polo("M", 3, { employee_price: 25 })]);
+  await give({}, [{ item_id: await itemId("M"), qty: 2 }]);
+  await setCount(await itemId("M"), 0);   // none left
+  assert.deepEqual(await snap(), before);
   assert.equal(await onHand(item), 4);
+});
+
+test("Employee Apparel: taking the boxes out keeps every item's count, and the first file can't be run again by mistake", async () => {
+  // As it stood with boxes: 3 in one box and 4 in another, and one given out from the second.
+  const db = await buildDatabase({ upTo: "20261210120000_employee_apparel_program" });
+  const s = session(db);
+  const dept = (await s.one("insert into apparel.departments (name, code) values ('Yard', '20') returning id")).id;
+  const admin = await s.addUser("Ada", "admin", dept);
+  await s.login(admin);
+  const line = [{ style_no: "ZZ100", name: "Sample Polo", color: "Navy", size: "M", count: 3, employee_price: 25 }];
+  const box1 = (await s.one("select apparel.program_count_box($1, $2) r", [{ name: "Box 1" }, line])).r.box_id;
+  const box2 = (await s.one("select apparel.program_count_box($1, $2) r", [{ name: "Box 2" }, [{ ...line[0], count: 4 }]])).r.box_id;
+  const item = (await s.one("select id from apparel.program_items")).id;
+  await s.q("select apparel.program_give_out(gen_random_uuid(), $1, $2)", [{ recipient_name: "Jo Sample", recipient_department_id: dept, charge_type: "employee" }, [{ item_id: item, box_id: box2, qty: 1 }]]);
+  assert.ok(box1);
+
+  assert.equal(await rerun(db, "20261210180000_employee_apparel_no_boxes"), null);
+  assert.deepEqual(await s.q("select item_id, qty from apparel.program_stock"), [{ item_id: item, qty: 6 }], "3 + 4 - 1");
+  assert.equal((await s.one("select to_regclass('apparel.program_boxes') is null as gone")).gone, true);
+  assert.equal((await s.one("select count(*)::int n from apparel.program_give_outs")).n, 1, "the give-out is kept");
+  assert.match(await s.fails(() => s.q("select apparel.program_count_box($1, $2)", [{ name: "Box 1" }, line])), /does not exist/);
+  await s.as(admin, async () => assert.equal((await s.q("select 1 from apparel.program_stock")).length, 1, "admins can still read the new view"));
+
+  // Safe to run again; and the first file now stops and changes nothing.
+  assert.equal(await rerun(db, "20261210180000_employee_apparel_no_boxes"), null);
+  assert.deepEqual(await s.q("select item_id, qty from apparel.program_stock"), [{ item_id: item, qty: 6 }]);
+  assert.match(await rerun(db, "20261210120000_employee_apparel_program"), /box_id/);
+  assert.equal((await s.one("select to_regclass('apparel.program_boxes') is null as gone")).gone, true, "it didn't bring the boxes back");
 });
 
 /* ---------------- Runner ---------------- */

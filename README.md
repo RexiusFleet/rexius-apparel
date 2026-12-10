@@ -32,7 +32,8 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the thr
 - `supabase/migrations/20261202210000_split_checkouts_across_coding_reports.sql` — invoice coding reports split the check out at the edge across invoices (see "Invoice coding reports" below): the `apparel.coding_report_lines` table (how much of each check out each report charged), check outs already on a report moved into it whole, and new `apparel.coding_report()` and `apparel.delete_document()`. `transactions.report_id` is emptied and no longer used. Run once, the same way, before pushing the page; safe to re-run, and running it again is the repair if an older coding report file is ever run again.
 - `supabase/migrations/20261202230000_lock_coded_invoice_figures.sql` — an invoice with a saved coding report can't have its total, set-up fees or type changed until the report is deleted (a trigger on `apparel.invoices`). Its check query at the bottom lists any invoice already out of step with its saved report. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261209120000_rexius_signin.sql` — sign-in from the Rexius app: `employee_id` and `login_made_by_apparel` on `apparel.app_users` (only the Edge Functions can set them), the service-role-only `apparel.auth_user_ids_by_employee()`, and employee numbers on the Users screen's list. See "Sign-in from the Rexius app" below. Run once, the same way, before deploying `admin-users` and `apparel-rexius-signin` and pushing the page; safe to re-run.
-- `supabase/migrations/20261210120000_employee_apparel_program.sql` — the Employee Apparel Program's own inventory: the `apparel.program_boxes`, `program_items`, `program_moves` and `program_give_outs` tables, the `apparel.program_stock` view, and the admin-only functions that count a box, record a give-out, undo one and clear test data. Nothing in it touches the high-vis tables. See "Employee Apparel Program" below. Run once, the same way, before pushing the page; safe to re-run.
+- `supabase/migrations/20261210120000_employee_apparel_program.sql` — the Employee Apparel Program's own inventory, as first built with stock kept by box: the `apparel.program_items`, `program_moves` and `program_give_outs` tables, the `apparel.program_stock` view, and the admin-only functions that record a give-out, undo one and clear test data. Nothing in it touches the high-vis tables. See "Employee Apparel Program" below. Run once, before the next file. Not safe to re-run once the next file has run: it stops with an error and changes nothing.
+- `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql` — takes the boxes out of the Employee Apparel Program: deletes `apparel.program_boxes` and `program_count_box()`, keeps each item's count, and adds `apparel.program_add_stock()` (adds counted stock, once per request id) and `apparel.program_set_count()` (Adjust). Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261207120000_refuse_repeat_invoices.sql` — the same invoice can't be saved twice: no two invoices on one side of test mode with the same vendor and invoice number (a trigger on `apparel.invoices`, and `apparel.invoice_no_key`; see "The same invoice twice" below). Its check query at the bottom lists invoices saved before it that already repeat. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261203120000_no_checkout_below_zero.sql` — a check out can't take an item below zero (a trigger on `apparel.transactions`; see "Never more than on hand" below). Its optional query at the bottom lists items already below zero. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261206120000_record_counts.sql` — last counted: `last_counted_at` and `last_counted_by` on `apparel.items` and `apparel.inventory` (filled in from earlier count adjustments the first time it runs), and the admin-only `apparel.record_count()` that Adjust count saves through. Holds the current version of `apparel.inventory`. See "Finding and counting items on Inventory" below. Run once, the same way, before pushing the page; safe to re-run.
@@ -523,32 +524,33 @@ Under the Inventory list, admins see the three newest stock changes. **Show earl
 
 Each year Rexius offers employees a set of branded office and field wear, and extra stock is ordered for fill-ins and late starters. The **Employee Apparel** tab (admins only) keeps an inventory of those leftovers and a record of every piece given out. It is a separate inventory: the high-vis items, check outs, chargeback reports, invoice coding reports, invoice costs and low-stock emails never see it, and nothing here changes them.
 
-This is stage 1 of three. Stage 2 will receive each year's extra stock into it, and stage 3 will tie in the 2027 program's orders.
+This is stage 1 of three. Stage 2 will receive each year's extra stock into it, reading the vendor's packing slips and invoices the way Receive does for high-vis. Stage 3 will tie in the 2027 program's orders.
 
 ### What it keeps
 
-- **Boxes.** Stock is kept by box. Each box has a name (*Box 1*) and, optionally, where it's kept. The same item can sit in several boxes, and the Inventory list says which.
-- **Items.** One item per vendor style number, colour and size, made as you count. Each has a product name and, optionally, a program year and two prices:
+- **Items.** One item per vendor style number, colour and size, made as you count. Each has one count, a product name and, optionally, a program year and two prices:
   - **Employee price**: the rounded price an employee pays.
   - **Cost**: what a department is charged. It can be a little more or less than the employee price.
   Either price can wait until you know it. *Show → Missing a price* lists items in stock without one.
-- **Give-outs.** Who received it (a typed name and their department), which item from which box, how many, how it was charged and at what price.
+- **Give-outs.** Who received it (a typed name and their department), which item, how many, how it was charged and at what price.
 
-### Count a box
+It doesn't record which box or shelf a piece is in (since 2026-12-10; the first version did, for a few hours).
 
-**Employee Apparel → Count a box.**
+### Count stock
 
-1. Pick the box, or leave it on *New box…* and type a name. Say where it's kept if that helps.
-2. Add one line for each style, colour and size in the box: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
-3. **Save box count.**
+**Employee Apparel → Count stock.**
 
-- **A count sets, it never adds.** Saving says "this box holds these", so counting a box again, or saving twice, never doubles anything. Counting an existing box lists what the app thinks is in it; change any numbers that are wrong (0 for none left) and add anything missing. Items in the box that you don't list are left as they were.
-- **The same item twice in one count** is added to the line already there, and the page says so.
+1. Add one line for each style, colour and size you find: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
+2. **Add to stock.** Save as often as you like, for example after each box.
+
+- **A count adds.** Saving adds what's listed to each item's count, so the same item turning up in a second box is just added again. A line for an item already in stock says how many it is being added to.
+- **Saved once.** The button locks while saving, and each save carries its own id, so a second tap or a retry after a lost connection adds nothing more. The page says so when that happens.
+- **The same item twice in one list** is added to the line already there, and the page says so.
 - **New items** are tagged *New item* until saved. Style numbers are stored in capitals, and an item is found by its style number, colour and size whatever the capitals.
-- **A count in progress is kept** if the page reloads (a phone that put the tab to sleep), until it's saved, started over or you sign out. The app won't update itself to a new version in the middle of one.
-- After saving *Box 4*, the name box offers *Box 5*.
+- **Lines not yet saved are kept** if the page reloads (a phone that put the tab to sleep), until they're saved, started over or you sign out. The app won't update itself to a new version in the middle of them.
+- **A wrong count** is put right with **Adjust** on the Inventory list, not by counting again.
 
-A made-up example: Box 1 holds Sample Polo (style ZZ100), Navy, 4 in M and 2 in L, and 4 Sample Fleece (ZZ200) in XL. That is three lines and 10 pieces.
+A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 in L, and 4 Sample Fleece (ZZ200) in XL. That is three lines and 10 pieces. A later box with 3 more Navy M polos is one line, and the app then has 7.
 
 ### Give out
 
@@ -559,46 +561,46 @@ A made-up example: Box 1 holds Sample Polo (style ZZ100), Navy, 4 in M and 2 in 
    - **Employee pays**: each item at its employee price.
    - **Charge a department**: each item at its cost, to the department you pick (it starts on the recipient's).
    - **No charge**: nothing is charged, and a reason is needed (a replacement for a damaged one, say).
-3. Find each item and set how many. An item held in more than one box asks which box it came from.
+3. Find each item and set how many.
 4. **Record give-out.**
 
 - **Prices** fill in from the item for the charge type chosen, and can be changed for this give-out. Switching the charge type swaps them, except any you typed. An item with no price yet asks for one.
-- **Never more than the box holds.** The page stops at what's in the box, and the database refuses a give-out that would take more, so the count can't go below zero. If the count is wrong, count the box again first.
+- **Never more than there are.** The page stops at what's on hand, and the database refuses a give-out that would take more, so a count can't go below zero. If the count is wrong, fix it with Adjust first.
 - **Saved once.** The button locks while saving, and each give-out carries its own id, so a second tap or a retry after a lost connection records nothing more. The note afterwards shows what the database recorded.
-- **Fixing one.** **Give-outs → Undo** deletes the give-out and puts the pieces back in their box. Record it again if needed.
+- **Fixing one.** **Give-outs → Undo** deletes the give-out and puts the pieces back into stock. Record it again if needed.
 
 ### Give-outs and the CSV for accounting
 
-**Employee Apparel → Give-outs** lists them for a date range (it opens on this year), with totals for what employees pay and what departments are charged. Filter by charge type or search by name, item or style number. **Download CSV** saves what's listed, one row per item given out: date, recipient, their department code and name, charge type, the department charged (code and name), style number, item, colour, size, program year, quantity, unit price, total, box, notes and who entered it. A test file is named `TEST-employee-apparel-give-outs-…`.
-
-### Boxes and labels
-
-**Employee Apparel → Boxes and labels** lists every box with its pieces and when it was last counted. **Count** opens it under Count a box, and **Edit** renames it, changes where it's kept, or hides it once it's empty.
-
-Tick boxes and press **Print box labels** for a label each, on the same Avery 5160 sheets as item labels (100% scale, no margins). A label shows the box name, where it's kept, and a scan code. Under Count a box, **Scan a box label** opens the camera, and scanning a label opens that box. The scan code is the box's own number (`RXBOX-12`), so renaming a box doesn't break its label, though the printed name will be out of date until it's reprinted. Item labels are scanned on Check out, not here.
+**Employee Apparel → Give-outs** lists them for a date range (it opens on this year), with totals for what employees pay and what departments are charged. Filter by charge type or search by name, item or style number. **Download CSV** saves what's listed, one row per item given out: date, recipient, their department code and name, charge type, the department charged (code and name), style number, item, colour, size, program year, quantity, unit price, total, notes and who entered it. A test file is named `TEST-employee-apparel-give-outs-…`.
 
 ### Inventory
 
-**Employee Apparel → Inventory** lists each item with how many are on hand, which boxes they're in and both prices, with pieces, items, boxes and value at cost at the top. **Edit** changes an item's details and prices. A tick box copies the name, year and both prices to every other colour and size of the same style number. An item with none left can be hidden; counting some again brings it back.
+**Employee Apparel → Inventory** lists each item with how many are on hand and both prices, with pieces, items and value at cost at the top.
+
+- **Adjust** sets an item's count to what is actually there, with an optional reason. The database works out the difference from the count at that moment, so saving it twice changes nothing. It also shows when the item was last counted. To add more that you've found, use Count stock instead.
+- **Edit** changes an item's details and prices. A tick box copies the name, year and both prices to every other colour and size of the same style number. An item with none left can be hidden; counting some again brings it back.
 
 ### Test mode
 
-Test mode has its own boxes, items and give-outs, kept apart from the real ones, and give-outs there use test departments. Anything counted while test mode is on is a test record. **Boxes and labels → Clear Employee Apparel test data** (shown in test mode) deletes every test box, item and give-out here. *Clear test activity* under Admin doesn't touch them.
+Test mode has its own items and give-outs, kept apart from the real ones, and give-outs there use test departments. Anything counted while test mode is on is a test record. **Inventory → Clear Employee Apparel test data** (shown in test mode) deletes every test item and give-out here. *Clear test activity* under Admin doesn't touch them.
 
 ### How it works
 
-- `apparel.program_boxes`, `apparel.program_items` (unique by style number, colour and size on each side of test mode), `apparel.program_moves` (every stock change, per item and box; what's in a box is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view.
-- Only active admins can read any of it. From the page they can edit an item's or a box's details and nothing else: stock and give-outs change only through `apparel.program_count_box()`, `apparel.program_give_out()`, `apparel.program_undo_give_out()` and `apparel.program_clear_test()`, which are admin-only and wait their turn on each item, so two saves on one item go one at a time.
+- `apparel.program_items` (unique by style number, colour and size on each side of test mode), `apparel.program_moves` (every stock change: `count` for stock counted in, `adjust`, `give_out`; an item's count is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view, one row per item.
+- Only active admins can read any of it. From the page they can edit an item's details and nothing else: stock and give-outs change only through `apparel.program_add_stock()`, `apparel.program_set_count()`, `apparel.program_give_out()`, `apparel.program_undo_give_out()` and `apparel.program_clear_test()`, which are admin-only and wait their turn on each item, so two saves on one item go one at a time.
+- `program_add_stock()` and `program_give_out()` each take a request id made by the page. One they have seen before changes nothing and returns the first save.
+- `program_give_out()` works out the price when none is sent (employee price or cost, by charge type), checks the departments are active and on the right side of test mode, and returns the rows it saved.
 - The `items.program` column from the first design (`highvis` on every item) is not used: program stock is in its own tables, not in `apparel.items`.
-- `program_give_out()` works out the price when none is sent (employee price or cost, by charge type), checks the departments are active and on the right side of test mode, and returns the rows it saved. A request id it has seen before returns the first save.
+- **Two SQL files.** `20261210120000_employee_apparel_program.sql` made the tables with stock kept by box. `20261210180000_employee_apparel_no_boxes.sql`, the same day, deleted the boxes and keeps each item's count as it was. The second is safe to re-run. Once it has run, the first stops with an error if run again and changes nothing, so a new database needs both, in order, once.
 
 ### Setup
 
 Once, in this order:
 
-1. Run `supabase/migrations/20261210120000_employee_apparel_program.sql` in the SQL Editor. The result is one row: `boxes 0, items 0, give_outs 0`.
-2. Push `index.html`. Nothing to deploy. (Until the SQL has run, the tab shows a note saying to run it.)
-3. **Try it.** Turn on test mode. Under **Employee Apparel → Count a box**, name a box *Box 1*, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and save. Inventory shows 3 on hand in Box 1. Click **Give out** on it, type a name, pick Test Department, leave *Employee pays*, type a price of 25 and record it: Inventory shows 2, and Give-outs lists it. Undo it there and Inventory is back to 3. Then **Boxes and labels → Clear Employee Apparel test data**.
+1. Run `supabase/migrations/20261210120000_employee_apparel_program.sql` in the SQL Editor (done on 2026-12-10; don't run it again). The result is one row: `boxes 0, items 0, give_outs 0`.
+2. Run `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql`. The result is one row starting `boxes_table_still_there false`, then how many items, pieces and give-outs there are.
+3. Push `index.html`. Nothing to deploy. (Until both files have run, the tab shows a note saying which to run.)
+4. **Try it.** Turn on test mode. Under **Employee Apparel → Count stock**, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and press **Add to stock**. Inventory shows 3 on hand. Add 2 more the same way and it shows 5; **Adjust** it back to 3. Click **Give out** on it, type a name, pick Test Department, leave *Employee pays*, type a price of 25 and record it: Inventory shows 2, and Give-outs lists it. Undo it there and Inventory is back to 3. Then **Inventory → Clear Employee Apparel test data**.
 
 ## Backups
 
@@ -623,7 +625,7 @@ GitHub also runs all four by itself on every push and pull request, and shows a 
   - `node supabase/functions/_shared/rexius.test.ts` (Rexius sign-in: reading the Rexius app's answer, who may sign in, which login a new user gets)
 - **Database rules** (`testing/sql/`). The first time, run `npm install` inside `testing/sql`; after that, `node testing/sql/run.test.mjs`. It ends with `all … SQL tests passed`.
   - `harness.mjs` builds the whole database in memory the way a new project is set up: `sql_history/apparel_schema_public.sql`, then every file in `supabase/migrations/` in date order. Supabase's own parts (logins, storage, the call to the email function) are stood in for. So a new SQL file is tested just by being in the folder, and a file that breaks the build fails every test.
-  - `run.test.mjs` checks what each kind of user can and can't do, that a check out is charged at the item's current cost, that packing slips add stock and invoices set cost, when low-stock and refill alerts are queued, overflow moves, and that coding reports add up to the invoice total, split the check out at the edge, and never charge any part of a check out twice. It also checks the Employee Apparel Program: only admins can see it, a box count sets what is in the box, a give-out charges the right price and never takes more than the box holds, the same give-out is saved once, and none of it reaches high-vis stock or emails.
+  - `run.test.mjs` checks what each kind of user can and can't do, that a check out is charged at the item's current cost, that packing slips add stock and invoices set cost, when low-stock and refill alerts are queued, overflow moves, and that coding reports add up to the invoice total, split the check out at the edge, and never charge any part of a check out twice. It also checks the Employee Apparel Program: only admins can see it, counted stock adds to each item and the same save is added once, Adjust sets a count, a give-out charges the right price and never takes more than there are, the same give-out is saved once, taking the boxes out kept every count, and none of it reaches high-vis stock or emails.
   - One-off data fixes that need a real sign-in (`20261125120000_safety_vests_to_50.sql`) are left out; the list is at the top of `harness.mjs`.
 - **Old SQL files run again by mistake.** The tests also pin down what happens: most stop with an error and change nothing (since 2026-12-05 that includes `20261124120000_side_inventory.sql`, `20261204120000_low_stock_reminders.sql` and, since 2026-12-06, `20261205120000_on_order.sql`). The exceptions run without an error and put back an older version: `20261110120000_invoice_coding_reports.sql` breaks coding reports, `20261118120000_checkout_by_department.sql` puts back whole-check-out reports that would charge everything again, and `20261202190000_delete_document_undoes_it.sql` makes the delete preview miss a report's check outs. Running `20261202210000_split_checkouts_across_coding_reports.sql` again repairs all three. Each has a warning at the top.
 
@@ -633,5 +635,5 @@ GitHub also runs all four by itself on every push and pull request, and shows a 
 - **Receive** — read a packing slip to add what arrived, and read the invoice when it comes to set costs. *Receive one item* is there for anything else; typing a unit cost there also updates the item's current cost, which future checkouts are charged at. The box starts filled with the current cost; left as it is, the cost isn't touched.
 - **Inventory** — on-hand counts, product by product, with low stock tagged, and how much of each is on the rack or boxed in overflow. Items ordered as needed (Fleet Services, one-offs) are under *Side inventory*. Admins can adjust counts after a physical check (*Scan to adjust* is quickest), move stock to and from overflow, and undo mistaken transactions.
 - **Reports** — chargebacks by department for any date range, including vendor set-up fees under department 10, with CSV download. Any range works, however long: Supabase sends at most 1,000 rows per request (its *Max rows* setting, shared with the other app, so leave it at 1,000), and the report keeps asking, 1,000 at a time, until it has every check out (since 2026-12-02).
-- **Employee Apparel** (admins) — the yearly program's leftover stock, counted box by box, with a record of who each piece was given to and how it was charged. Separate from everything above. See "Employee Apparel Program".
+- **Employee Apparel** (admins) — the yearly program's leftover stock, with a record of who each piece was given to and how it was charged. Separate from everything above. See "Employee Apparel Program".
 - **Display** — the half-circle button in the top bar picks Auto (follows the phone or computer's own light/dark setting), Light or Dark. Each device remembers its own choice. Printed labels are always black on white. Colours live as variables at the top of the `<style>` block, light first and then the dark overrides; a new screen should use those variables rather than fixed colours so it works in both.

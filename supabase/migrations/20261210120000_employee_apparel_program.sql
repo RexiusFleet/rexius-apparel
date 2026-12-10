@@ -41,7 +41,13 @@
 -- Each function waits its turn on every item it touches, so two
 -- saves on the same item go one at a time.
 --
--- Run before pushing the page that goes with it. Safe to re-run.
+-- Run before pushing the page that goes with it.
+--
+-- SUPERSEDED IN PART, the same day: stock is no longer kept by box.
+-- 20261210180000_employee_apparel_no_boxes.sql deletes
+-- program_boxes and program_count_box() and replaces the stock
+-- view and the give-out function. Once that file has run, this one
+-- stops with an error if run again and changes nothing.
 -- ============================================================
 
 begin;
