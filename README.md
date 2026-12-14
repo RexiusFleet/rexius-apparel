@@ -534,8 +534,8 @@ This is stages 1 and 2 of three. Stage 2 (2026-12-14) reads the vendor's packing
 ### What it keeps
 
 - **Items.** One item per vendor style number, colour and size, made as you count. Each has one count, a product name and, optionally, a program year and two prices:
-  - **Employee price**: the rounded price an employee pays.
-  - **Cost**: what a department is charged. It can be a little more or less than the employee price.
+  - **Cost**: what a department is charged when the item is given out. It can be a little more or less than the employee price.
+  - **Employee price**: the rounded price an employee pays. It is kept for reference: give-outs don't use it (since 2026-12-14).
   Either price can wait until you know it. *Show → Missing a price* lists items in stock without one.
 - **Give-outs.** Who received it (a typed name and their department), which item, how many, how it was charged and at what price.
 
@@ -602,7 +602,7 @@ Accounting codes a program invoice when it arrives, by department, the way it co
 - **What goes on it.** The invoice's set-up fees go to department 10. Then what's still to charge on give-outs charged to a department, oldest first, at the price recorded on each (the item's cost, unless one was typed). What they don't fill is **Stock Up**: the extras kept for new hires and events. The amounts add up to the invoice total exactly. Freight and tax are part of the total, so they end up in Stock Up or under the give-outs, as on a high-vis report.
 - **When to make it.** After the order's pieces have been given out, which is usually within days of the invoice arriving. The report opens as a preview; **Save report** puts those give-outs on that invoice, so none is charged twice. A piece given out after the report is saved goes on the next program invoice's report, and its value sits in Stock Up until then.
 - **More than fits.** If the give-outs waiting come to more than the invoice has room for, the one at the edge is split, marked *Part of a $… give-out*, and the rest of it goes first on the next invoice's report. A note says how much carries over.
-- **What isn't on it.** A give-out recorded as *Employee pays* or *No charge* charges no department, so it is never on a report. Charge a piece to the recipient's department even when they paid for part of their order.
+- **What isn't on it.** A *No charge* give-out charges no department, so it is never on a report. Neither is one recorded as *Employee pays* before that choice was taken off Give out (2026-12-14): to put one on a report, undo it under Give-outs and record it again.
 - **What accounting gets.** A summary by department code with Stock Up as its own line, then the detail under each code: date, who it was given to, item, quantity, cost. *Print or save as PDF* uses the browser's print dialog. *Download CSV* has one row per give-out plus the set-up and Stock Up rows.
 - **Fixing one.** *Delete report* puts what it charged back in line; make it again afterwards. A give-out on a saved report can't be undone until the report is deleted, and the app says so. Deleting the invoice deletes its report too, and says so first.
 - **The invoice needs its total.** The review asks before saving an invoice without one, because a saved invoice's figures can't be changed: to add a total later, delete the invoice and read it again.
@@ -617,10 +617,11 @@ The arithmetic is in `apparel.program_coding_report(document, save)`, which retu
 **Employee Apparel → Give out**, or **Give out** on an item in the Inventory list.
 
 1. Type who received it and pick their department. A name used before fills in its department.
-2. Choose how it's charged. It starts on **Charge a department**, the usual case (since 2026-12-14; it started on Employee pays before):
+2. Choose how it's charged. It starts on **Charge a department**, the usual case:
    - **Charge a department**: each item at its cost, to the department you pick (it starts on the recipient's). Use it even when the employee paid for part of their order.
-   - **Employee pays**: each item at its employee price, with no department charged.
    - **No charge**: nothing is charged, and a reason is needed (a replacement for a damaged one, say).
+
+   There was an *Employee pays* choice until 2026-12-14. It was taken off because every piece is charged to a department, and a give-out recorded that way never reached an invoice's coding report. Ones recorded before still show under Give-outs (*Charge → Employee pays* finds them).
 3. Find each item and set how many.
 4. **Record give-out.**
 
@@ -649,7 +650,7 @@ Test mode has its own items, give-outs and paperwork, kept apart from the real o
 - `apparel.program_items` (unique by style number, colour and size on each side of test mode), `apparel.program_moves` (every stock change: `count` for stock counted in, `receive` for a packing slip, `adjust`, `give_out`; an item's count is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view, one row per item.
 - Only active admins can read any of it. From the page they can edit an item's details and nothing else: stock and give-outs change only through `apparel.program_add_stock()`, `apparel.program_set_count()`, `apparel.program_give_out()`, `apparel.program_undo_give_out()` and `apparel.program_clear_test()`, which are admin-only and wait their turn on each item, so two saves on one item go one at a time.
 - `program_add_stock()` and `program_give_out()` each take a request id made by the page. One they have seen before changes nothing and returns the first save.
-- `program_give_out()` works out the price when none is sent (employee price or cost, by charge type), checks the departments are active and on the right side of test mode, and returns the rows it saved.
+- `program_give_out()` works out the price when none is sent (employee price or cost, by charge type; the page no longer sends the employee type, but the database still takes it), checks the departments are active and on the right side of test mode, and returns the rows it saved.
 - The `items.program` column from the first design (`highvis` on every item) is not used: program stock is in its own tables, not in `apparel.items`.
 - **Paperwork** (since 2026-12-14). `apparel.program_documents` holds each packing slip and invoice (its file is in the private `apparel-invoices` bucket under `program/`, beside the high-vis documents, which are in `apparel.invoices`). The page can add a document's row and nothing else. `apparel.program_receive_slip()` adds a slip's stock as `receive` moves tied to the document; `apparel.program_apply_invoice()` sets `program_items.unit_cost` and logs each change in `apparel.program_cost_updates`; `apparel.program_delete_document()` takes either back, with a preview first. Each takes a request id, so the same save sent twice is one save, and a document can be used once. Vendors compare with `apparel.norm_vendor` and invoice numbers with `apparel.invoice_no_key`, the same as high-vis.
 - **The reader** is the `program-extract` Edge Function: the program's own copy of `invoice-extract`, so nothing about reading high-vis paperwork changed. It is given the program's items for that side of test mode, returns one line per garment, colour and size with the manufacturer's style number, is told never to return people's names, and uses `invoice-extract/spread.ts` to spread logo charges. It writes nothing. It uses Claude Opus 5.5 and the same `ANTHROPIC_API_KEY_APPAREL` secret, and only active admins can call it.
@@ -662,7 +663,7 @@ Once, in this order:
 1. Run `supabase/migrations/20261210120000_employee_apparel_program.sql` in the SQL Editor (done on 2026-12-10; don't run it again). The result is one row: `boxes 0, items 0, give_outs 0`.
 2. Run `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql`. The result is one row starting `boxes_table_still_there false`, then how many items, pieces and give-outs there are.
 3. Push `index.html`. Nothing to deploy. (Until both files have run, the tab shows a note saying which to run.)
-4. **Try it.** Turn on test mode. Under **Employee Apparel → Add items**, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and press **Add to stock**. Inventory shows 3 on hand. Add 2 more the same way and it shows 5; **Adjust** it back to 3. Click **Give out** on it, type a name, pick Test Department, leave *Employee pays*, type a price of 25 and record it: Inventory shows 2, and Give-outs lists it. Undo it there and Inventory is back to 3. Then **Inventory → Clear Employee Apparel test data**.
+4. **Try it.** Turn on test mode. Under **Employee Apparel → Add items**, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and press **Add to stock**. Inventory shows 3 on hand. Add 2 more the same way and it shows 5; **Adjust** it back to 3. Click **Give out** on it, type a name, pick Test Department, leave *Charge a department*, type a price of 25 and record it: Inventory shows 2, and Give-outs lists it. Undo it there and Inventory is back to 3. Then **Inventory → Clear Employee Apparel test data**.
 
 For packing slips and invoices (stage 2), once, in this order:
 

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261214162059">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261214162857">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -665,7 +665,6 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
           <div class="field"><label>How it's charged</label>
             <div class="choice" id="pgChargeChoice">
               <label><input type="radio" name="pgCharge" value="department" checked>Charge a department</label>
-              <label><input type="radio" name="pgCharge" value="employee">Employee pays</label>
               <label><input type="radio" name="pgCharge" value="none">No charge</label>
             </div></div>
           <p class="hint" id="pgChargeHint"></p>
@@ -2991,7 +2990,7 @@ function openProgItem(id) {
       <div class="field"><label for="piEmp">Employee price</label><input id="piEmp" type="number" min="0" step="0.01" inputmode="decimal" value="${num(i.employee_price)}" placeholder="What an employee pays"></div>
       <div class="field"><label for="piCost">Cost</label><input id="piCost" type="number" min="0" step="0.01" inputmode="decimal" value="${num(i.unit_cost)}" placeholder="What a department is charged"></div>
     </div>
-    <p class="hint">The employee price is the rounded price an employee pays. The cost is what a department is charged. Either can wait until you know it; a give-out asks for the price if it's missing.</p>
+    <p class="hint">The cost is what a department is charged when the item is given out. The employee price is the rounded price an employee pays, kept for reference: give-outs don't use it. Either can wait until you know it; a give-out asks for the price if the cost is missing.</p>
     ${sibs.length ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piAll" style="width:18px;height:18px">Also use this name, year and both prices for the other ${sibs.length === 1 ? "item" : `${sibs.length} items`} with style ${esc(i.style_no)}</label>` : ""}
     ${oh <= 0 ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piHide" style="width:18px;height:18px" ${i.active ? "" : "checked"}>Hide this item (there are none left). Counting some again brings it back.</label>` : ""}
     <div class="btn-row"><button class="btn primary" id="piSave">Save changes</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
@@ -3415,14 +3414,13 @@ async function saveProgInvoice() {
 }
 
 /* ---------- Give out ---------- */
-// Charge a department is the usual case (the owner, 2026-12-14): a piece is charged to its recipient's department whether or
-// not the employee paid for part of their order, because accounting credits the department with what they paid.
+// A piece is charged to its recipient's department whether or not the employee paid for part of their order, because
+// accounting credits the department with what they paid (the owner, 2026-12-14). So there is no "Employee pays" choice
+// here any more: it charged no department and kept the piece off the invoice's coding report. Give-outs recorded that way
+// before still show in the Give-outs list, and the database still knows the type.
 const giveCharge = () => document.querySelector('input[name="pgCharge"]:checked')?.value || "department";
-// An employee pays the rounded employee price; a department is charged the cost. Blank when the item has none yet.
-function givePrice(it) {
-  const v = giveCharge() === "employee" ? it.employee_price : it.unit_cost;
-  return v == null ? "" : Number(v).toFixed(2);
-}
+// A department is charged the item's cost. Blank when the item has none yet.
+const givePrice = (it) => (it.unit_cost == null ? "" : Number(it.unit_cost).toFixed(2));
 function startGiveOut(itemId) { showProgSub("give"); addGiveLine(itemId); window.scrollTo(0, 0); }
 function addGiveLine(itemId) {
   const it = progItem(itemId); if (!it) return;
@@ -3454,8 +3452,7 @@ function renderGive() {
   const type = giveCharge();
   $("pgChargeDeptField").style.display = type === "department" ? "" : "none";
   $("pgNotesLabel").textContent = type === "none" ? "Reason for no charge" : "Notes (optional)";
-  $("pgChargeHint").textContent = type === "employee" ? "The employee is charged each item's employee price. No department is charged, so it won't be on an invoice's coding report."
-    : type === "department" ? "The department is charged each item's cost. Use this even when the employee paid for part of their order: accounting credits their department with what they paid."
+  $("pgChargeHint").textContent = type === "department" ? "The department is charged each item's cost. Use this even when the employee paid for part of their order: accounting credits their department with what they paid."
     : "Nothing is charged. Say why, for example a replacement for a damaged one.";
   $("pgPriceHead").style.display = type === "none" ? "none" : "";
   $("pgTable").querySelector("tbody").innerHTML = P.give.lines.length ? P.give.lines.map((l, n) => {
@@ -3563,7 +3560,7 @@ function historyRows() {
 function renderProgHistory() {
   const rows = historyRows(), sum = (t) => rows.filter((g) => g.charge_type === t).reduce((a, g) => a + g.qty * Number(g.unit_price), 0);
   const free = rows.filter((g) => g.charge_type === "none").reduce((a, g) => a + g.qty, 0);
-  $("phSummary").textContent = rows.length ? `${pieces(rows.reduce((a, g) => a + g.qty, 0))} given out. Employees pay ${money(sum("employee"))}, departments are charged ${money(sum("department"))}${free ? `, and ${pieces(free)} at no charge` : ""}.` : "";
+  $("phSummary").textContent = rows.length ? `${pieces(rows.reduce((a, g) => a + g.qty, 0))} given out. ${rows.some((g) => g.charge_type === "employee") ? `Employees pay ${money(sum("employee"))}, departments` : "Departments"} are charged ${money(sum("department"))}${free ? `, and ${pieces(free)} at no charge` : ""}.` : "";
   $("phCsvBtn").disabled = !rows.length;
   $("phTable").querySelector("tbody").innerHTML = rows.length ? rows.map((g) => {
     const it = progItem(g.item_id), rd = giveDept(g.recipient_department_id), cd = giveDept(g.charge_department_id);
