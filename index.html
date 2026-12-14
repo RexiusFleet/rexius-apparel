@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261214174337">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261214180113">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -648,15 +648,17 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         <div class="callout" id="prSetup" style="display:none"></div>
         <div class="panel">
           <h3>What to add</h3>
-          <p class="hint">For leftovers as you count through them, and for new stock as it arrives. One line for each style, colour and size, with how many you're adding. A style number you've used before fills in its name. After each line the style, name and colour stay, so the next size is quick. Saving <strong>adds</strong> these to what's already there, so the same item turning up again is simply added again. If a count is ever wrong, set it straight with <strong>Adjust</strong> on the Inventory list.</p>
+          <p class="hint">For leftovers as you count through them, and for new stock as it arrives. One line for each style, colour and size, with how many you're adding. A style number you've used before fills in its name and a likely cost. After each line the style, name, colour and cost stay, so the next size is quick. Saving <strong>adds</strong> these to what's already there, so the same item turning up again is simply added again. If a count is ever wrong, set it straight with <strong>Adjust</strong> on the Inventory list.</p>
           <div class="row" id="pcForm">
             <div class="field narrow"><label for="pcStyle">Style number</label><input id="pcStyle" list="pcStyles" autocomplete="off" autocapitalize="characters" spellcheck="false"><datalist id="pcStyles"></datalist></div>
             <div class="field"><label for="pcProdName">Product name</label><input id="pcProdName" autocomplete="off" placeholder="e.g. Men's Polo"></div>
             <div class="field narrow"><label for="pcColor">Colour</label><input id="pcColor" list="pcColors" autocomplete="off"><datalist id="pcColors"></datalist></div>
             <div class="field narrow"><label for="pcSize">Size</label><input id="pcSize" list="pcSizes" autocomplete="off" autocapitalize="characters"><datalist id="pcSizes"></datalist></div>
             <div class="field narrow"><label for="pcCount">How many</label><input id="pcCount" type="number" min="0" inputmode="numeric"></div>
+            <div class="field narrow" id="pcCostField"><label for="pcCost">Cost each</label><input id="pcCost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Optional"></div>
             <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><button class="btn primary" id="pcAddBtn">Add line</button></div>
           </div>
+          <p class="hint" id="pcCostHint"></p>
           <div class="table-wrap"><table id="pcTable" class="prog-lines"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">Adding</th><th></th></tr></thead><tbody></tbody></table></div>
           <div class="summary"><span id="pcTotal">0 pieces</span></div>
           <p class="hint" id="pcNeed"></p>
@@ -2826,7 +2828,8 @@ const P = {
   docs: [], docPieces: {}, docCosts: {}, docsReady: true,   // paperwork read here, and what each one did
   docReports: {}, reportsReady: true, coding: null,   // which invoices have a saved coding report, and the report on screen
   read: null, reading: false,   // the packing slip or invoice under review: { doc, state, type, header, requestId, lines (invoice) … }
-  // lines: { item_id (null for a new item), style_no, name, color, size, qty }. From a packing slip they also carry
+  // lines: { item_id (null for a new item), style_no, name, color, size, qty, cost }. cost is "" unless the line sets one:
+  // a new item's cost, or a different cost typed for an item that exists. From a packing slip they also carry
   // shipped (what the slip lists). qty starts at that number, since everything on a slip goes into stock; a box that
   // is cleared is null, and the slip can't be saved until it has a number again.
   count: { requestId: null, lines: [] },
@@ -2874,7 +2877,7 @@ function resetProgram() {
     docs: [], docPieces: {}, docCosts: {}, docsReady: true, read: null, docReports: {}, reportsReady: true, coding: null, addYearSet: false,
     count: { requestId: null, lines: [] }, give: { requestId: null, lines: [], chargeDeptPicked: false } });
   try { sessionStorage.removeItem(PROG_DRAFT_KEY); } catch (_) {}
-  ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pcYear", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
+  ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pcCost", "pcYear", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
   $("pgList").style.display = "none"; $("prFile").value = "";
   document.querySelector('input[name="pgCharge"][value="department"]').checked = true;
   document.querySelector('input[name="prType"][value="packing_slip"]').checked = true;
@@ -3111,6 +3114,7 @@ function mergeCountLines() {
     if (l.qty != null || first.qty != null) first.qty = (first.qty || 0) + (l.qty || 0);
     if (l.shipped != null || first.shipped != null) first.shipped = (first.shipped || 0) + (l.shipped || 0);
     first.note = [...new Set([first.note, l.note].filter(Boolean))].join(" · "); first.check = first.check || l.check;
+    if (!first.cost && l.cost) first.cost = l.cost;
     return false;
   });
 }
@@ -3119,9 +3123,11 @@ function renderCount() {
   $("pcStyles").innerHTML = [...styles].map(([s, n]) => `<option value="${esc(s)}">${esc(n)}</option>`).join("");
   fillStyleLists();
   $("pcTable").querySelector("tbody").innerHTML = P.count.lines.length ? P.count.lines.map((l, n) => {
-    const have = l.item_id ? progOnHand(l.item_id) : 0, need = lineNeeds(l);
+    const have = l.item_id ? progOnHand(l.item_id) : 0, need = lineNeeds(l), it = l.item_id && progItem(l.item_id);
+    // Shown only when saving the line sets a cost: a new item's, or a change to an item's.
+    const costNote = l.cost ? `<div class="was">Cost ${money(l.cost)}${it && it.unit_cost != null ? `, was ${money(it.unit_cost)}` : ""}</div>` : "";
     return `<tr><td>${esc(l.style_no)}</td>
-      <td>${esc(progName(l))}${need ? ` <span class="pill low">${need}</span>` : l.item_id ? "" : ' <span class="pill ok">New item</span>'}${l.check ? ' <span class="pill low">Check</span>' : ""}<div class="was on-phone">${esc(l.style_no)}</div>${l.note ? `<div class="was">${esc(l.note)}</div>` : ""}</td><td>${esc(l.size || "")}</td>
+      <td>${esc(progName(l))}${need ? ` <span class="pill low">${need}</span>` : l.item_id ? "" : ' <span class="pill ok">New item</span>'}${l.check ? ' <span class="pill low">Check</span>' : ""}<div class="was on-phone">${esc(l.style_no)}</div>${costNote}${l.note ? `<div class="was">${esc(l.note)}</div>` : ""}</td><td>${esc(l.size || "")}</td>
       <td class="num"><input type="number" min="0" inputmode="numeric" value="${l.qty ?? ""}" data-ci="${n}" aria-label="How many ${esc(progLabel(l))} to add">${l.shipped != null ? `<div class="was">${l.shipped} on the slip</div>` : ""}${have > 0 ? `<div class="was">added to the ${have} on hand</div>` : ""}</td>
       <td class="actions"><button class="btn small" data-cedit="${n}">Edit</button><button class="btn small" data-cdel="${n}">Remove</button></td></tr>`;
   }).join("") : `<tr><td colspan="5" class="empty">No lines yet. Add the first one above, or read a packing slip.</td></tr>`;
@@ -3136,6 +3142,8 @@ function renderCountTotal() {
   $("pcNeed").textContent = yrBad ? YEAR_MSG : bad ? `${plural(bad, "line needs", "lines need")} a style number and name: Edit or Remove.` : blank ? `Enter how many arrived on ${plural(blank, "line")} (0 for none).` : "";
   $("pcSaveBtn").textContent = slip ? `Receive ${pieces(n)} into stock` : "Add to stock";
   $("pcSaveBtn").disabled = !lines.length || P.saving || blank > 0 || bad > 0 || yrBad;
+  $("pcCostField").style.display = slip ? "none" : "";   // a packing slip never sets a cost: its invoice does
+  if (slip) $("pcCostHint").textContent = "";
 }
 // Colours and sizes already used for the style being typed, and its name.
 function fillStyleLists() {
@@ -3152,6 +3160,41 @@ $("pcStyle").addEventListener("input", () => {
   else if (!same.length && box.value === pcAutoName) { box.value = ""; pcAutoName = ""; }
 });
 const tidySize = (s) => { s = String(s || "").trim(); return /^[a-z0-9]{1,4}$/i.test(s) ? s.toUpperCase() : s; };   // m → M, 2xl → 2XL
+// The cost a line is likely to have, learned from its style (the owner, 2026-12-14). The item's own cost, if it has one.
+// Otherwise the same colour and size in another program year; then the same size in another colour, since bigger sizes
+// usually cost more; then the same colour; then anything of the style. Lines typed and not yet saved count as well,
+// newest first, so a cost typed for one size carries to the next. It is only ever a starting point: the box can be changed.
+function suggestCost(style, color, size) {
+  const year = addYear(), sk = String(style || "").trim().toUpperCase(), lc = (v) => String(v || "").trim().toLowerCase();
+  if (!sk) return null;
+  const own = progFind(style, color, size, year);
+  if (own && own.unit_cost != null) return { cost: Number(own.unit_cost), own: true };
+  const known = [
+    ...P.count.lines.filter((l) => l.cost).map((l) => ({ style_no: l.style_no, name: l.name, color: l.color, size: l.size, year, cost: Number(l.cost), typed: true })),
+    ...P.items.filter((i) => i.unit_cost != null).map((i) => ({ style_no: i.style_no, name: i.name, color: i.color, size: i.size, year: yearOf(i), cost: Number(i.unit_cost) }))
+      .sort((a, b) => (b.year === year) - (a.year === year) || (b.year || 0) - (a.year || 0))
+  ].filter((k) => String(k.style_no).trim().toUpperCase() === sk);
+  const sameColor = (k) => lc(k.color) === lc(color), sameSize = (k) => lc(k.size) === lc(size);
+  const from = known.find((k) => sameColor(k) && sameSize(k)) || (lc(size) ? known.find(sameSize) : null) || known.find(sameColor) || known[0];
+  return from ? { cost: from.cost, from } : null;
+}
+// What a line stores as its cost: nothing when the box is blank or only repeats the cost the item already has.
+const progLineCost = (it, text) => (text === "" || (it && it.unit_cost != null && Number(it.unit_cost) === Number(text)) ? "" : Number(text).toFixed(2));
+const costBad = (text) => text !== "" && (isNaN(Number(text)) || Number(text) < 0);
+const COST_MSG = "Enter the cost as a number, or leave it blank.";
+let pcCostTyped = false;   // a cost typed by hand stays until the line is added or the style number changes
+function fillCost() {
+  if (slipOpen()) return;
+  if (pcCostTyped) { $("pcCostHint").textContent = ""; return; }
+  const s = suggestCost($("pcStyle").value, $("pcColor").value, tidySize($("pcSize").value));
+  $("pcCost").value = s ? s.cost.toFixed(2) : "";
+  $("pcCostHint").textContent = !s ? "" : s.own ? "Cost each is this item's cost now. Type another to change it."
+    : `Cost each is a suggestion, from ${progLabel(s.from)}${s.from.typed ? " on the list below" : s.from.year ? ` · ${s.from.year}` : ""}. Type another if this one costs something else, or clear it.`;
+}
+$("pcCost").addEventListener("input", () => { pcCostTyped = true; $("pcCostHint").textContent = ""; });
+$("pcStyle").addEventListener("input", () => { pcCostTyped = false; fillCost(); });
+["pcColor", "pcSize"].forEach((id) => $(id).addEventListener("input", fillCost));
+function clearCostBox() { $("pcCost").value = ""; pcCostTyped = false; $("pcCostHint").textContent = ""; }
 function addCountLine() {
   const style = $("pcStyle").value.trim().toUpperCase(), color = $("pcColor").value.trim(), n = parseInt($("pcCount").value);
   const size = tidySize($("pcSize").value), name = $("pcProdName").value.trim();
@@ -3160,18 +3203,27 @@ function addCountLine() {
   const it = progFind(style, color, size, addYear());
   if (!it && !name) { $("pcProdName").focus(); return toast("Enter the product name.", true); }
   if (isNaN(n) || n < 0 || n > 999999) { $("pcCount").focus(); return toast("Enter how many to add.", true); }
+  const costText = slipOpen() ? "" : $("pcCost").value.trim();
+  if (costBad(costText)) { $("pcCost").focus(); return toast(COST_MSG, true); }
+  const cost = progLineCost(it, costText);
   const line = P.count.lines.find((l) => progKey(l.style_no, l.color, l.size) === progKey(style, color, size));
-  if (line) { line.qty = (line.qty || 0) + n; toast(`${progLabel(line)} was already on the list: now ${line.qty}`); }
+  if (line) { line.qty = (line.qty || 0) + n; if (cost) line.cost = cost; toast(`${progLabel(line)} was already on the list: now ${line.qty}`); }
   else P.count.lines.unshift(it
-    ? { item_id: it.id, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "", qty: n }
-    : { item_id: null, style_no: style, name, color, size, qty: n });
+    ? { item_id: it.id, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "", qty: n, cost }
+    : { item_id: null, style_no: style, name, color, size, qty: n, cost });
   if (!P.count.requestId) P.count.requestId = newRequestId();
   $("pcSize").value = ""; $("pcCount").value = "";
-  saveCountDraft(); renderCount(); $("pcSize").focus();
+  pcCostTyped = false;   // the cost stays in the box as the starting point for the next size
+  saveCountDraft(); renderCount(); fillCost(); $("pcSize").focus();
 }
 $("pcAddBtn").addEventListener("click", addCountLine);
 // A change of program year moves every line waiting to that year: each becomes that year's item, or a new item there.
-$("pcYear").addEventListener("input", () => { P.addYearSet = true; syncCountLines(); saveCountDraft(); renderCount(); renderProgRead(); });
+// A line that lands on an item which already has a cost stops carrying one: a year is never a reason to change a cost.
+$("pcYear").addEventListener("input", () => {
+  P.addYearSet = true; syncCountLines();
+  P.count.lines.forEach((l) => { const it = l.item_id && progItem(l.item_id); if (it && it.unit_cost != null) l.cost = ""; });
+  saveCountDraft(); renderCount(); renderProgRead(); fillCost();
+});
 $("pcForm").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); addCountLine(); } });
 $("pcTable").addEventListener("input", (e) => {
   const inp = e.target.closest("[data-ci]"); if (!inp) return;
@@ -3181,7 +3233,8 @@ $("pcTable").addEventListener("input", (e) => {
 });
 function clearCount() { P.count = { requestId: null, lines: [] }; saveCountDraft(); renderCount(); }
 // Fix what a line is: its style number, name, colour or size. Used for typed lines and for lines read from paper.
-function openProgLineEdit(l, done) {
+function openProgLineEdit(l, done, withCost = false) {
+  const now = l.item_id && progItem(l.item_id);
   openModal(`<h2>Edit line</h2>${l.description ? `<p class="hint">On the paper: ${esc(l.description)}</p>` : ""}
     <div class="row">
       <div class="field narrow"><label for="plStyle">Style number</label><input id="plStyle" value="${esc(l.style_no || "")}" list="pcStyles" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
@@ -3190,6 +3243,7 @@ function openProgLineEdit(l, done) {
     <div class="row">
       <div class="field"><label for="plColor">Colour</label><input id="plColor" value="${esc(l.color || "")}" list="pcColors" autocomplete="off"></div>
       <div class="field narrow"><label for="plSize">Size</label><input id="plSize" value="${esc(l.size || "")}" list="pcSizes" autocomplete="off" autocapitalize="characters"></div>
+      ${withCost ? `<div class="field narrow"><label for="plCost">Cost each</label><input id="plCost" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.cost || (now && now.unit_cost != null ? Number(now.unit_cost).toFixed(2) : ""))}" placeholder="Optional"></div>` : ""}
     </div>
     <p class="hint">A style number, colour and size already in Employee Apparel for this program year is that item, and keeps its name. Anything else becomes a new item when you save.</p>
     <div class="btn-row"><button class="btn primary" id="plSave">Done</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
@@ -3198,13 +3252,14 @@ function openProgLineEdit(l, done) {
     if (!next.style_no) { $("plStyle").focus(); return toast("Enter the style number.", true); }
     const it = progFind(next.style_no, next.color, next.size, addYear());
     if (!it && !next.name) { $("plName").focus(); return toast("Enter the product name.", true); }
+    if (withCost) { const text = $("plCost").value.trim(); if (costBad(text)) { $("plCost").focus(); return toast(COST_MSG, true); } next.cost = progLineCost(it, text); }
     Object.assign(l, next, { check: false }); tieProgLine(l);
     closeModal(); done();
   });
 }
 $("pcTable").addEventListener("click", (e) => {
   const ed = e.target.closest("[data-cedit]");
-  if (ed) return openProgLineEdit(P.count.lines[+ed.dataset.cedit], () => { mergeCountLines(); saveCountDraft(); renderCount(); });
+  if (ed) return openProgLineEdit(P.count.lines[+ed.dataset.cedit], () => { mergeCountLines(); saveCountDraft(); renderCount(); }, !slipOpen());
   const d = e.target.closest("[data-cdel]"); if (!d) return;
   P.count.lines.splice(+d.dataset.cdel, 1);
   if (!P.count.lines.length) return clearCount();
@@ -3213,7 +3268,7 @@ $("pcTable").addEventListener("click", (e) => {
 $("pcClearBtn").addEventListener("click", async () => {
   if (slipOpen()) { await discardProgRead("Discard this packing slip?"); return; }
   if (P.count.lines.length && !confirm("Clear these lines? They haven't been added to stock.")) return;
-  clearCount(); ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount"].forEach((id) => { $(id).value = ""; }); pcAutoName = ""; $("pcStyle").focus();
+  clearCount(); ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount"].forEach((id) => { $(id).value = ""; }); pcAutoName = ""; clearCostBox(); $("pcStyle").focus();
 });
 $("pcSaveBtn").addEventListener("click", async () => {
   if (P.saving || !P.count.lines.length) return;
@@ -3222,16 +3277,25 @@ $("pcSaveBtn").addEventListener("click", async () => {
   syncCountLines();   // each line is the item in the year now in the box, or a new item there
   P.saving = true; renderCountTotal();   // a second tap can't add it twice
   const sent = P.count.lines.reduce((a, l) => a + l.qty, 0), year = addYear();
-  const lines = P.count.lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size, program_year: year, qty: l.qty }));
+  // A new item is made with its cost. An item that already exists gets a typed cost as an edit of its details, once its
+  // pieces are in: setting a cost twice changes nothing, so a retry is safe.
+  const lines = P.count.lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size, program_year: year, qty: l.qty, unit_cost: l.cost ? Number(l.cost) : null }));
+  const recost = P.count.lines.filter((l) => l.item_id && l.cost).map((l) => ({ id: l.item_id, unit_cost: Number(l.cost), label: progLabel(l) }));
   let data, error;
   // The same request id goes with every try of this save, so a retry after a lost connection can't add it twice.
   try { ({ data, error } = await sb.rpc("program_add_stock", { p_request_id: P.count.requestId, p_lines: lines, p_test: S.testMode })); } catch (e) { error = e; }
+  if (error) { P.saving = false; renderCountTotal(); return progFail(error, "Couldn't add the stock"); }
+  // The button stays locked until the costs are in as well.
+  const uncosted = (await Promise.all(recost.map(async (c) => {
+    let e2; try { ({ error: e2 } = await sb.from("program_items").update({ unit_cost: c.unit_cost }).eq("id", c.id)); } catch (e) { e2 = e; }
+    return e2 ? c.label : null;
+  }))).filter(Boolean);
   P.saving = false;
-  if (error) { renderCountTotal(); return progFail(error, "Couldn't add the stock"); }
   clearCount();
-  $("pcStyle").value = ""; $("pcProdName").value = ""; $("pcColor").value = ""; pcAutoName = "";
-  if (data.already_saved) toast(`These had already been added (${pieces(data.pieces)}), so nothing was added a second time.${data.pieces !== sent ? " Lines changed after that first save were not added: check Inventory." : ""}`, data.pieces !== sent);
-  else toast(`Added ${pieces(data.pieces)}${data.items_created ? `, ${data.items_created} new item${data.items_created === 1 ? "" : "s"}` : ""}`);
+  $("pcStyle").value = ""; $("pcProdName").value = ""; $("pcColor").value = ""; pcAutoName = ""; clearCostBox();
+  const costMsg = uncosted.length ? ` The cost of ${uncosted.join(", ")} couldn't be saved: set it with Edit on the Inventory list.` : "";
+  if (data.already_saved) toast(`These had already been added (${pieces(data.pieces)}), so nothing was added a second time.${data.pieces !== sent ? " Lines changed after that first save were not added: check Inventory." : ""}${costMsg}`, data.pieces !== sent || !!costMsg);
+  else toast(`Added ${pieces(data.pieces)}${data.items_created ? `, ${data.items_created} new item${data.items_created === 1 ? "" : "s"}` : ""}${costMsg && "." + costMsg}`, !!costMsg);
   await loadProgram(); window.scrollTo(0, 0);
 });
 // A packing slip under review: its lines are the list above, and saving marks the slip received. The database refuses

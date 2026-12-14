@@ -1426,6 +1426,27 @@ test("Employee Apparel coding report: test and real give-outs never share a repo
   assert.deepEqual(await stock(), { M: 9 });
 });
 
+test("Employee Apparel Add items: a new item takes the cost on its line, and an item that exists keeps its own", async () => {
+  const { s, admin, add, polo } = await programSetup();
+  const costs = async () => Object.fromEntries((await s.q("select size, unit_cost from apparel.program_items where not is_test order by size")).map((r) => [r.size, r.unit_cost === null ? null : Number(r.unit_cost)]));
+
+  // Add items sends a cost only where one was typed: bigger sizes can cost more, and a cost can be left out.
+  assert.equal((await add([polo("M", 3, { unit_cost: 16.5 }), polo("2XL", 2, { unit_cost: 18.5 }), polo("L", 1, { unit_cost: null }), polo("S", 1)])).items_created, 4);
+  assert.deepEqual(await costs(), { "2XL": 18.5, L: null, M: 16.5, S: null });
+
+  // Adding more of an item never changes its cost, whatever the line carries and however the item is named.
+  const m = (await s.one("select id from apparel.program_items where not is_test and size = 'M'")).id;
+  await add([{ item_id: m, qty: 1, unit_cost: 99 }, polo("2XL", 1, { unit_cost: 99 }), polo("L", 1, { unit_cost: 99 })]);
+  assert.deepEqual(await costs(), { "2XL": 18.5, L: null, M: 16.5, S: null });
+
+  // A cost typed for an item that exists is saved by the page as an edit of the item, which only an admin can make.
+  await s.as(admin, () => s.q("update apparel.program_items set unit_cost = 17 where id = $1", [m]));
+  assert.equal((await costs()).M, 17);
+  assert.match(await s.fails(() => add([polo("XS", 1, { unit_cost: -1 })])), /program_items_unit_cost_check|violates check/, "never a cost below zero");
+  assert.match(await s.fails(() => s.as(admin, () => s.q("update apparel.program_items set unit_cost = -1 where id = $1", [m]))), /program_items_unit_cost_check|violates check/);
+  assert.equal((await costs()).XS, undefined, "and nothing was made");
+});
+
 test("Employee Apparel program year: the same style, colour and size in two years are two items, each with its own count", async () => {
   const { s, admin, add, polo, setCount } = await programSetup();
   const byYear = async (size = "M") => Object.fromEntries((await s.q(`select coalesce(i.program_year::text, 'none') y, coalesce(sum(m.qty_change), 0)::int n

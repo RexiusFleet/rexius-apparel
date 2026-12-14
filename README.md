@@ -555,17 +555,22 @@ Leftovers from several years' programs sit in stock together, so every item belo
 
 **Employee Apparel → Add items.** It is for leftovers as you count through them and for new stock as it arrives (it was called Count stock for an hour on 2026-12-10). The panel at the top reads a packing slip or invoice: see the next section.
 
-1. Check **Add to program year** at the top (Program years, above). Then add one line for each style, colour and size: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
+1. Check **Add to program year** at the top (Program years, above). Then add one line for each style, colour and size: style number, product name, colour, size, how many and, if you know it, **Cost each**. Press Enter or **Add line**. The style, name, colour and cost stay filled in, so the next size only needs its size and count. A style number used before fills in its name and a likely cost, and suggests its colours.
 2. **Add to stock.** Save as often as you like, for example after each box.
 
 - **It adds.** Saving adds what's listed to each item's count, so the same item turning up in a second box is just added again. A line for an item already in stock says how many it is being added to.
 - **Saved once.** The button locks while saving, and each save carries its own id, so a second tap or a retry after a lost connection adds nothing more. The page says so when that happens.
 - **The same item twice in one list** is added to the line already there, and the page says so.
+- **Cost each** is optional, and saves going back to **Edit** every item afterwards (since 2026-12-14). It is what a department is charged for one piece. Leave it blank and the item is made with no cost, to be set later by an invoice or by Edit.
+  - **It fills itself in from the style.** An item that already has a cost shows that cost. Otherwise the box takes the nearest thing it knows about that style number: the same colour and size in another program year, then the same size in another colour, then the same colour, then any item of the style. Lines typed above and not yet saved count too, so a cost typed for M is there for L. The line under the boxes says which item the cost came from.
+  - **It is only a starting point.** Colours can differ and bigger sizes usually cost more, so type over it for the 2XL, and that cost is then the suggestion for the 3XL. Clear the box for no cost.
+  - **Each line shows what it will set.** A line that sets a cost says *Cost $18.50* under its name. Typing a different cost for an item that already has one changes that item's cost when you save, and the line says *Cost $17.00, was $16.50*. Adding more of an item without touching its cost changes nothing.
+  - A packing slip under review has no Cost each box: its invoice sets the costs.
 - **New items** are tagged *New item* until saved. Style numbers are stored in capitals, and an item is found by its style number, colour and size, whatever the capitals, in the program year being added to. The same garment in another year doesn't count: the line is a new item for this year, and the total under the list says which year.
 - **Lines not yet saved are kept** if the page reloads (a phone that put the tab to sleep), until they're saved, started over or you sign out. The app won't update itself to a new version in the middle of them.
 - **A wrong count** is put right with **Adjust** on the Inventory list, not by adding again.
 
-A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 in L, and 4 Sample Fleece (ZZ200) in XL. That is three lines and 10 pieces. A later box with 3 more Navy M polos is one line, and the app then has 7.
+A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 in L, and 4 Sample Fleece (ZZ200) in XL. That is three lines and 10 pieces. A later box with 3 more Navy M polos is one line, and the app then has 7. With costs: type $16.50 on the M line and the L line offers $16.50 too; a 2XL would offer it as well, and you'd type $18.50 over it.
 
 ### Packing slips and invoices
 
@@ -660,6 +665,7 @@ Test mode has its own items, give-outs and paperwork, kept apart from the real o
 - `apparel.program_items` (unique by style number, colour, size and program year on each side of test mode, with no year counting as a year of its own), `apparel.program_moves` (every stock change: `count` for stock counted in, `receive` for a packing slip, `adjust`, `give_out`; an item's count is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view, one row per item.
 - Only active admins can read any of it. From the page they can edit an item's details and nothing else: stock and give-outs change only through `apparel.program_add_stock()`, `apparel.program_set_count()`, `apparel.program_give_out()`, `apparel.program_undo_give_out()` and `apparel.program_clear_test()`, which are admin-only and wait their turn on each item, so two saves on one item go one at a time.
 - A line sent to `program_add_stock()`, `program_receive_slip()` or `program_apply_invoice()` names an item by its id, or by style number, colour, size and `program_year`, which finds the item in that year or makes it there. `apparel.program_line_year()` reads the year and refuses anything that isn't one.
+- A new item's line may carry `unit_cost`, which `program_add_stock()` gives the item it makes. It never changes the cost of an item that exists: the page saves a cost typed for one of those as an edit of the item, after the pieces are in.
 - `program_add_stock()` and `program_give_out()` each take a request id made by the page. One they have seen before changes nothing and returns the first save.
 - `program_give_out()` works out the price when none is sent (employee price or cost, by charge type; the page no longer sends the employee type, but the database still takes it), checks the departments are active and on the right side of test mode, and returns the rows it saved.
 - The `items.program` column from the first design (`highvis` on every item) is not used: program stock is in its own tables, not in `apparel.items`.
