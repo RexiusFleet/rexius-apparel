@@ -34,7 +34,8 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the fou
 - `supabase/migrations/20261209120000_rexius_signin.sql` — sign-in from the Rexius app: `employee_id` and `login_made_by_apparel` on `apparel.app_users` (only the Edge Functions can set them), the service-role-only `apparel.auth_user_ids_by_employee()`, and employee numbers on the Users screen's list. See "Sign-in from the Rexius app" below. Run once, the same way, before deploying `admin-users` and `apparel-rexius-signin` and pushing the page; safe to re-run.
 - `supabase/migrations/20261210120000_employee_apparel_program.sql` — the Employee Apparel Program's own inventory, as first built with stock kept by box: the `apparel.program_items`, `program_moves` and `program_give_outs` tables, the `apparel.program_stock` view, and the admin-only functions that record a give-out, undo one and clear test data. Nothing in it touches the high-vis tables. See "Employee Apparel Program" below. Run once, before the next file. Not safe to re-run once the next file has run: it stops with an error and changes nothing.
 - `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql` — takes the boxes out of the Employee Apparel Program: deletes `apparel.program_boxes` and `program_count_box()`, keeps each item's count, and adds `apparel.program_add_stock()` (adds counted stock, once per request id) and `apparel.program_set_count()` (Adjust). Run once, the same way, before pushing the page; safe to re-run.
-- `supabase/migrations/20261214120000_employee_apparel_paperwork.sql` — packing slips and invoices for the Employee Apparel Program: the `apparel.program_documents` and `program_cost_updates` tables, and `apparel.program_receive_slip()`, `program_apply_invoice()` and `program_delete_document()`. Run once, the same way, before deploying `program-extract` and pushing the page; safe to re-run.
+- `supabase/migrations/20261214120000_employee_apparel_paperwork.sql` — packing slips and invoices for the Employee Apparel Program: the `apparel.program_documents` and `program_cost_updates` tables, and `apparel.program_receive_slip()`, `program_apply_invoice()` and `program_delete_document()`. Run once, the same way, before deploying `program-extract` and pushing the page; safe to re-run, but run the coding reports file again after it.
+- `supabase/migrations/20261214200000_employee_apparel_coding_reports.sql` — invoice coding reports for the Employee Apparel Program: the `apparel.program_coding_reports` and `program_coding_report_lines` tables, `apparel.program_coding_report()` and `program_delete_coding_report()`, and newer versions of `program_undo_give_out()` and `program_clear_test()`. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261207120000_refuse_repeat_invoices.sql` — the same invoice can't be saved twice: no two invoices on one side of test mode with the same vendor and invoice number (a trigger on `apparel.invoices`, and `apparel.invoice_no_key`; see "The same invoice twice" below). Its check query at the bottom lists invoices saved before it that already repeat. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261203120000_no_checkout_below_zero.sql` — a check out can't take an item below zero (a trigger on `apparel.transactions`; see "Never more than on hand" below). Its optional query at the bottom lists items already below zero. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261206120000_record_counts.sql` — last counted: `last_counted_at` and `last_counted_by` on `apparel.items` and `apparel.inventory` (filled in from earlier count adjustments the first time it runs), and the admin-only `apparel.record_count()` that Adjust count saves through. Holds the current version of `apparel.inventory`. See "Finding and counting items on Inventory" below. Run once, the same way, before pushing the page; safe to re-run.
@@ -524,9 +525,11 @@ Under the Inventory list, admins see the three newest stock changes. **Show earl
 
 ## Employee Apparel Program
 
-Each year Rexius offers employees a set of branded office and field wear, and extra stock is ordered for fill-ins and late starters. The **Employee Apparel** tab (admins only) keeps an inventory of those leftovers and a record of every piece given out. It is a separate inventory: the high-vis items, check outs, chargeback reports, invoice coding reports, invoice costs and low-stock emails never see it, and nothing here changes them.
+Each year Rexius offers employees a set of branded office and field wear, and extra stock is ordered for fill-ins and late starters. The **Employee Apparel** tab (admins only) keeps an inventory of that stock and a record of every piece given out. It is a separate inventory: the high-vis items, check outs, chargeback reports, invoice coding reports, invoice costs and low-stock emails never see it, and nothing here changes them.
 
-This is stages 1 and 2 of three. Stage 2 (2026-12-14) reads the vendor's packing slips and invoices under Add items when each year's stock arrives, the way Receive does for high-vis. Still to come: a coding report for accounting from a program invoice, and stage 3, which ties in the 2027 program's orders.
+**How a program year runs** (as the owner described it, 2026-12-14). Employees order in the online store against a yearly credit. One order then goes to the vendor for everything employees ordered plus some extras. When it arrives, all of it goes into stock here, and each employee's pieces are then given out from stock. Every piece is charged to the department of the employee who receives it, extras given out later included. That holds even for the few employees who ordered beyond their credit and paid the difference in the store: the vendor's invoice is paid in full either way, and accounting credits the employee's payment to their department. So a give-out only has to record which department a piece went to.
+
+This is stages 1 and 2 of three. Stage 2 (2026-12-14) reads the vendor's packing slips and invoices under Add items when each year's stock arrives, the way Receive does for high-vis. An invoice's coding report for accounting was added the same day. Still to come: stage 3, which ties in the 2027 program's orders with a tracker for who is to get what.
 
 ### What it keeps
 
@@ -558,14 +561,14 @@ A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 i
 
 **Employee Apparel → Add items → Read a packing slip or invoice**, for when a program's order arrives. Choose which it is, then take a photo of it (on a phone or tablet) or choose a scan, photo or PDF and press **Read file**. Reading takes 20 to 60 seconds and costs a few cents. Nothing is recorded until you have checked it and saved.
 
-**A packing slip adds stock.** One slip covers employees' own orders and the extras together, so the app never assumes how much of it is stock.
+**A packing slip adds stock**, all of it: employees' own orders and the extras alike go into stock, and the orders are given out from there (Give out).
 
 1. The slip's lines appear in the *What to add* list, each showing how many the slip lists. The same style, colour and size printed more than once (once per person, say) is added up into one line.
-2. For each line, enter how many go **into stock**: 0 when all of them were someone's order. **All of it into stock** and **None of it** fill in every line, and you can then change the ones that differ. The save button stays off until every line has a number.
+2. Each line is filled in with what the slip lists (since later on 2026-12-14; at first every line started blank). Change a number only when what arrived differs from the slip, a short box say. The total under the list says how many are going into stock out of how many the slip lists. A box left empty stops the save until it has a number.
 3. Check the vendor, order number and date, then **Receive … into stock**.
 
 - **Fixing a line.** **Edit** changes its style number, name, colour or size. A line tagged *Check* is one the reader wasn't sure of, and *Needs details* means it couldn't find a style number or name: edit or remove it. A style number, colour and size already in Employee Apparel is that item; anything else is tagged *New item* and is made when you save.
-- **A line with 0** still makes its item, with nothing on hand, so it is ready for a price and for the next count.
+- **A line with 0** (nothing of it arrived) still makes its item, with nothing on hand.
 - **Saved once.** The button locks while saving and the slip carries its own id, so a second tap or a retry after a lost connection adds nothing more. The database refuses a slip that has already been received.
 - **The same order again.** A second slip with the same vendor and order number asks *Receive it again?* first. Say yes only for a real second box.
 - **Costs.** A packing slip never sets a cost or a price.
@@ -590,16 +593,33 @@ A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 i
 
 The reader has been built without a real program packing slip or invoice to hand (2026-12-14), from how the high-vis paperwork looks. It doesn't remember vendor wording between documents the way Receive does. Expect to adjust it when the first real paperwork arrives.
 
-A made-up example: the slip for order TEST-0002 lists Sample Polo (ZZ100) Navy, 5 in M and 4 in L, and one Sample Fleece (ZZ200) Grey XL. Three of the M polos and the fleece were employees' orders, so you enter 2, 4 and 0, and 6 pieces go into stock. The invoice bills the polos at $14.00, the fleece at $30.00, embroidery at $2.50 a piece and a $35.00 digitizing fee: the polos' cost becomes $16.50, the fleece's $32.50, and the $35.00 stays on the invoice.
+A made-up example: the slip for order TEST-0002 lists Sample Polo (ZZ100) Navy, 5 in M and 4 in L, and one Sample Fleece (ZZ200) Grey XL. All 10 pieces go into stock, and the ones employees ordered are given out from there. The invoice bills the polos at $14.00, the fleece at $30.00, embroidery at $2.50 a piece and a $35.00 digitizing fee: the polos' cost becomes $16.50, the fleece's $32.50, and the $35.00 stays on the invoice.
+
+### Invoice coding reports
+
+Accounting codes a program invoice when it arrives, by department, the way it codes a high-vis one. **Employee Apparel → Paperwork → Report** on an invoice makes its coding report (since 2026-12-14). It works like the high-vis report (Invoice coding reports, above), on the program's own invoices and give-outs: neither report ever sees the other's.
+
+- **What goes on it.** The invoice's set-up fees go to department 10. Then what's still to charge on give-outs charged to a department, oldest first, at the price recorded on each (the item's cost, unless one was typed). What they don't fill is **Stock Up**: the extras kept for new hires and events. The amounts add up to the invoice total exactly. Freight and tax are part of the total, so they end up in Stock Up or under the give-outs, as on a high-vis report.
+- **When to make it.** After the order's pieces have been given out, which is usually within days of the invoice arriving. The report opens as a preview; **Save report** puts those give-outs on that invoice, so none is charged twice. A piece given out after the report is saved goes on the next program invoice's report, and its value sits in Stock Up until then.
+- **More than fits.** If the give-outs waiting come to more than the invoice has room for, the one at the edge is split, marked *Part of a $… give-out*, and the rest of it goes first on the next invoice's report. A note says how much carries over.
+- **What isn't on it.** A give-out recorded as *Employee pays* or *No charge* charges no department, so it is never on a report. Charge a piece to the recipient's department even when they paid for part of their order.
+- **What accounting gets.** A summary by department code with Stock Up as its own line, then the detail under each code: date, who it was given to, item, quantity, cost. *Print or save as PDF* uses the browser's print dialog. *Download CSV* has one row per give-out plus the set-up and Stock Up rows.
+- **Fixing one.** *Delete report* puts what it charged back in line; make it again afterwards. A give-out on a saved report can't be undone until the report is deleted, and the app says so. Deleting the invoice deletes its report too, and says so first.
+- **The invoice needs its total.** The review asks before saving an invoice without one, because a saved invoice's figures can't be changed: to add a total later, delete the invoice and read it again.
+- **The first report** takes every department give-out recorded so far, including leftovers from earlier years given out before it.
+
+A made-up example: invoice TEST-0002 is for $228.00 with a $35.00 set-up fee. Three Sample Polos at $16.50 went to someone in department 20 and one Sample Fleece at $32.50 to someone in department 10. The report shows department 10 at $67.50 (the fleece plus the set-up fee), department 20 at $49.50 and Stock Up at $111.00.
+
+The arithmetic is in `apparel.program_coding_report(document, save)`, which returns the same JSON for a preview and a saved report. Reports and their lines are in `apparel.program_coding_reports` and `apparel.program_coding_report_lines`; the page can read them and nothing else.
 
 ### Give out
 
 **Employee Apparel → Give out**, or **Give out** on an item in the Inventory list.
 
 1. Type who received it and pick their department. A name used before fills in its department.
-2. Choose how it's charged:
-   - **Employee pays**: each item at its employee price.
-   - **Charge a department**: each item at its cost, to the department you pick (it starts on the recipient's).
+2. Choose how it's charged. It starts on **Charge a department**, the usual case (since 2026-12-14; it started on Employee pays before):
+   - **Charge a department**: each item at its cost, to the department you pick (it starts on the recipient's). Use it even when the employee paid for part of their order.
+   - **Employee pays**: each item at its employee price, with no department charged.
    - **No charge**: nothing is charged, and a reason is needed (a replacement for a damaged one, say).
 3. Find each item and set how many.
 4. **Record give-out.**
@@ -607,7 +627,7 @@ A made-up example: the slip for order TEST-0002 lists Sample Polo (ZZ100) Navy, 
 - **Prices** fill in from the item for the charge type chosen, and can be changed for this give-out. Switching the charge type swaps them, except any you typed. An item with no price yet asks for one.
 - **Never more than there are.** The page stops at what's on hand, and the database refuses a give-out that would take more, so a count can't go below zero. If the count is wrong, fix it with Adjust first.
 - **Saved once.** The button locks while saving, and each give-out carries its own id, so a second tap or a retry after a lost connection records nothing more. The note afterwards shows what the database recorded.
-- **Fixing one.** **Give-outs → Undo** deletes the give-out and puts the pieces back into stock. Record it again if needed.
+- **Fixing one.** **Give-outs → Undo** deletes the give-out and puts the pieces back into stock. Record it again if needed. One that is on a saved invoice coding report can't be undone until that report is deleted.
 
 ### Give-outs and the CSV for accounting
 
@@ -653,7 +673,13 @@ For packing slips and invoices (stage 2), once, in this order:
    ```
    It needs no new secret: it uses `ANTHROPIC_API_KEY_APPAREL`, already set for `invoice-extract`.
 3. Push `index.html`. (Until the SQL file has run, Add items shows a note saying so in place of the read panel, and the rest of the tab works as before.)
-4. **Try it.** Turn on test mode and open **Employee Apparel → Add items**. Download the sample packing slip from the link in the read panel, choose it and press **Read file**. Three lines appear, listing 5, 4 and 1 on the slip. Enter 2, 4 and 0 and press **Receive 6 pieces into stock**: Inventory shows 2 and 4 Sample Polos and a Sample Fleece with none. Then read the sample invoice as *An invoice*: the review shows a new cost of $16.50 on each polo and $32.50 on the fleece, set-up fees of $35.00, and totals matching $228.00. Press **Set the cost of 3 items**, and Inventory shows those costs. **Paperwork** lists both; delete the packing slip there and the 6 pieces come back out. Then **Inventory → Clear Employee Apparel test data**.
+4. **Try it.** Turn on test mode and open **Employee Apparel → Add items**. Download the sample packing slip from the link in the read panel, choose it and press **Read file**. Three lines appear, filled in with 5, 4 and 1 from the slip. Press **Receive 10 pieces into stock**: Inventory shows 5 and 4 Sample Polos and 1 Sample Fleece. Then read the sample invoice as *An invoice*: the review shows a new cost of $16.50 on each polo and $32.50 on the fleece, set-up fees of $35.00, and totals matching $228.00. Press **Set the cost of 3 items**, and Inventory shows those costs. **Paperwork** lists both; delete the packing slip there and the 10 pieces come back out. Then **Inventory → Clear Employee Apparel test data**.
+
+For invoice coding reports, once, in this order:
+
+1. Run `supabase/migrations/20261214200000_employee_apparel_coding_reports.sql` in the SQL Editor. The result is one row: `reports_table true, report_lines_table true`, then how many reports there are (0 the first time). Safe to re-run.
+2. Push `index.html`. Nothing to deploy. (Until the file has run, invoices under Paperwork have no Report button, and the rest works as before.)
+3. **Try it.** In test mode, read the sample packing slip and receive all 10 pieces, then read the sample invoice and set the 3 costs. Give out 3 Sample Polos to a made-up name in Test Department, left on *Charge a department*. Under **Paperwork**, click **Report** on the invoice: the preview shows set-up fees of $35.00 under department 10, $49.50 under the test department's code and Stock Up of $143.50, adding up to $228.00. **Save report**, then try **Print or save as PDF** and **Download CSV**. Then **Inventory → Clear Employee Apparel test data**.
 
 ## Backups
 
@@ -688,5 +714,5 @@ GitHub also runs all four by itself on every push and pull request, and shows a 
 - **Receive** — read a packing slip to add what arrived, and read the invoice when it comes to set costs. *Receive one item* is there for anything else; typing a unit cost there also updates the item's current cost, which future checkouts are charged at. The box starts filled with the current cost; left as it is, the cost isn't touched.
 - **Inventory** — on-hand counts, product by product, with low stock tagged, and how much of each is on the rack or boxed in overflow. Items ordered as needed (Fleet Services, one-offs) are under *Side inventory*. Admins can adjust counts after a physical check (*Scan to adjust* is quickest), move stock to and from overflow, and undo mistaken transactions.
 - **Reports** — chargebacks by department for any date range, including vendor set-up fees under department 10, with CSV download. Any range works, however long: Supabase sends at most 1,000 rows per request (its *Max rows* setting, shared with the other app, so leave it at 1,000), and the report keeps asking, 1,000 at a time, until it has every check out (since 2026-12-02).
-- **Employee Apparel** (admins) — the yearly program's leftover stock, with a record of who each piece was given to and how it was charged. Separate from everything above. See "Employee Apparel Program".
+- **Employee Apparel** (admins) — the yearly program's stock, with a record of who each piece was given to and how it was charged. Separate from everything above. See "Employee Apparel Program".
 - **Display** — the half-circle button in the top bar picks Auto (follows the phone or computer's own light/dark setting), Light or Dark. Each device remembers its own choice. Printed labels are always black on white. Colours live as variables at the top of the `<style>` block, light first and then the dark overrides; a new screen should use those variables rather than fixed colours so it works in both.

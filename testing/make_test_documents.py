@@ -19,7 +19,7 @@ testing/test-program-packing-slip.pdf
     packing list for order TEST-0002: Sample Polo (style ZZ100) in Navy,
     5 in M and 4 in L, and 1 Sample Fleece (ZZ200) in Grey XL. Read it as a
     packing slip. Expected review: three lines listing 5, 4 and 1 on the slip
-    (10 pieces), each waiting for how many go into stock.
+    (10 pieces), each filled in with that number, all going into stock.
 
 testing/test-program-invoice.pdf
     The invoice for that order, TEST-0002: polos at $14.00, the fleece at

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261214153156">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261214162059">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -587,7 +587,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 
     <!-- ---------- EMPLOYEE APPAREL PROGRAM ---------- -->
     <section class="view" id="view-program">
-      <div class="view-head"><h2>Employee Apparel</h2><span class="sub">The yearly program's leftover stock. Separate from high-vis inventory and its reports.</span></div>
+      <div class="view-head"><h2>Employee Apparel</h2><span class="sub">The yearly program's stock. Separate from high-vis inventory and its reports.</span></div>
       <div class="callout" id="progSetup" style="display:none"></div>
       <div class="subnav" id="progNav">
         <button data-prog="stock" class="active">Inventory</button>
@@ -664,8 +664,8 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
           </div>
           <div class="field"><label>How it's charged</label>
             <div class="choice" id="pgChargeChoice">
-              <label><input type="radio" name="pgCharge" value="employee" checked>Employee pays</label>
-              <label><input type="radio" name="pgCharge" value="department">Charge a department</label>
+              <label><input type="radio" name="pgCharge" value="department" checked>Charge a department</label>
+              <label><input type="radio" name="pgCharge" value="employee">Employee pays</label>
               <label><input type="radio" name="pgCharge" value="none">No charge</label>
             </div></div>
           <p class="hint" id="pgChargeHint"></p>
@@ -701,7 +701,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
       </div>
       <div class="prog-sub" id="prog-docs">
         <div class="panel quiet">
-          <p class="hint">Every packing slip and invoice read under Add items, newest first. Deleting one takes back what it did: a packing slip's pieces come out of stock, and an invoice's costs go back to what they were.</p>
+          <p class="hint">Every packing slip and invoice read under Add items, newest first. <strong>Report</strong> on an invoice makes its coding report for accounting: the total split by the department each piece was given out to, with the rest as Stock Up. Deleting a document takes back what it did: a packing slip's pieces come out of stock, and an invoice's costs go back to what they were.</p>
           <div class="table-wrap"><table id="pdTable"><thead><tr><th>Read</th><th>Type</th><th>Vendor</th><th>Number</th><th>Dated</th><th>What it did</th><th>By</th><th></th></tr></thead><tbody></tbody></table></div>
         </div>
       </div>
@@ -2814,9 +2814,11 @@ const PROG_SETUP_MSG = "Employee Apparel needs its database update: run supabase
 const P = {
   items: [], stock: [], recent: [], history: null, loaded: false, saving: false,
   docs: [], docPieces: {}, docCosts: {}, docsReady: true,   // paperwork read here, and what each one did
+  docReports: {}, reportsReady: true, coding: null,   // which invoices have a saved coding report, and the report on screen
   read: null, reading: false,   // the packing slip or invoice under review: { doc, state, type, header, requestId, lines (invoice) … }
   // lines: { item_id (null for a new item), style_no, name, color, size, qty }. From a packing slip they also carry
-  // shipped (what the slip lists), and qty stays null until someone says how many go into stock.
+  // shipped (what the slip lists). qty starts at that number, since everything on a slip goes into stock; a box that
+  // is cleared is null, and the slip can't be saved until it has a number again.
   count: { requestId: null, lines: [] },
   give: { requestId: null, lines: [], chargeDeptPicked: false }   // lines: { item_id, qty, price, typed }
 };
@@ -2841,12 +2843,12 @@ const progBusy = () => P.count.lines.length > 0 || P.give.lines.length > 0 || !!
 function resetProgram() {
   // A document under review is let go, not deleted: its file stays under Paperwork, where it can be read again.
   Object.assign(P, { items: [], stock: [], recent: [], history: null, loaded: false, saving: false,
-    docs: [], docPieces: {}, docCosts: {}, docsReady: true, read: null,
+    docs: [], docPieces: {}, docCosts: {}, docsReady: true, read: null, docReports: {}, reportsReady: true, coding: null,
     count: { requestId: null, lines: [] }, give: { requestId: null, lines: [], chargeDeptPicked: false } });
   try { sessionStorage.removeItem(PROG_DRAFT_KEY); } catch (_) {}
   ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
   $("pgList").style.display = "none"; $("prFile").value = "";
-  document.querySelector('input[name="pgCharge"][value="employee"]').checked = true;
+  document.querySelector('input[name="pgCharge"][value="department"]').checked = true;
   document.querySelector('input[name="prType"][value="packing_slip"]').checked = true;
   renderProgRead();
 }
@@ -2865,6 +2867,8 @@ async function loadProgram() {
     fetchAll(() => sb.from("program_moves").select("id, document_id, qty_change").not("document_id", "is", null).order("id")),
     fetchAll(() => sb.from("program_cost_updates").select("id, document_id").order("id"))
   ]);
+  // Coding reports load on their own too: until their SQL file has run, invoices simply have no Report button.
+  const cr = bad3([it, st, rc]) ? null : await fetchAll(() => sb.from("program_coding_reports").select("id, document_id").order("id"));
   if (test !== S.testMode || !isAdmin()) return;   // test mode was switched while it loaded
   const bad = [it, st, rc].find((r) => r.error);
   // Stock still listed by box means the second SQL file hasn't been run.
@@ -2887,6 +2891,9 @@ async function loadProgram() {
     dm.data.forEach((m) => { P.docPieces[m.document_id] = (P.docPieces[m.document_id] || 0) + m.qty_change; });
     du.data.forEach((c) => { P.docCosts[c.document_id] = (P.docCosts[c.document_id] || 0) + 1; });
   }
+  P.reportsReady = !docBad && !cr.error; P.docReports = {};
+  if (P.reportsReady) cr.data.forEach((x) => { P.docReports[x.document_id] = x.id; });
+  else if (!docBad && !progMissing(cr.error)) fail(cr.error, "Couldn't load the Employee Apparel coding reports");
   if (!P.loaded) restoreCountDraft();
   // The document under review was used or deleted somewhere else: let it go.
   if (P.read && P.read.state === "open" && !P.docs.some((x) => x.id === P.read.doc.id && !x.processed_at)) {
@@ -3065,7 +3072,7 @@ function renderCountTotal() {
   const lines = P.count.lines, slip = slipOpen(), n = lines.reduce((a, l) => a + (l.qty || 0), 0);
   const blank = lines.filter((l) => l.qty == null).length, bad = lines.filter(lineNeeds).length;
   $("pcTotal").textContent = slip ? `${pieces(n)} into stock, of ${lines.reduce((a, l) => a + (l.shipped || 0), 0)} on the slip` : `${pieces(n)} to add`;
-  $("pcNeed").textContent = bad ? `${plural(bad, "line needs", "lines need")} a style number and name: Edit or Remove.` : blank ? `Enter how many go into stock on ${plural(blank, "more line")} (0 for none).` : "";
+  $("pcNeed").textContent = bad ? `${plural(bad, "line needs", "lines need")} a style number and name: Edit or Remove.` : blank ? `Enter how many arrived on ${plural(blank, "line")} (0 for none).` : "";
   $("pcSaveBtn").textContent = slip ? `Receive ${pieces(n)} into stock` : "Add to stock";
   $("pcSaveBtn").disabled = !lines.length || P.saving || blank > 0 || bad > 0;
 }
@@ -3105,7 +3112,7 @@ $("pcForm").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.targ
 $("pcTable").addEventListener("input", (e) => {
   const inp = e.target.closest("[data-ci]"); if (!inp) return;
   const l = P.count.lines[+inp.dataset.ci], v = parseInt(inp.value);
-  l.qty = isNaN(v) || v < 0 ? (l.shipped != null ? null : 0) : v;   // a slip's line stays unanswered until a number is typed
+  l.qty = isNaN(v) || v < 0 ? (l.shipped != null ? null : 0) : v;   // a slip's line that is cleared waits for a number
   saveCountDraft(); renderCountTotal();
 });
 function clearCount() { P.count = { requestId: null, lines: [] }; saveCountDraft(); renderCount(); }
@@ -3271,8 +3278,9 @@ function openProgRead(doc, res, type) {
     other: Math.round((res.other_charges || []).reduce((a, x) => a + (Number(x.amount) || 0), 0) * 100) / 100,
     header: { vendor: h.vendor || "", invoice_no: h.invoice_no || "", order_no: h.order_no || "", date: /^\d{4}-\d{2}-\d{2}$/.test(h.date || "") ? h.date : "", total: prCents(h.total), setup_fees: c.setup_total ? prCents(c.setup_total) : "" } };
   if (type === "packing_slip") {
-    // Every line starts unanswered: how many go into stock is for the person to say, since the slip covers employees' orders too.
-    P.count = { requestId: null, lines: (res.lines || []).map((l) => ({ ...ident(l), qty: null, shipped: count(l) })) };
+    // Each line starts at what the slip lists: everything received goes into stock, employees' own orders included, and
+    // is given out from there (the owner, 2026-12-14). A number is changed only when the box holds something else.
+    P.count = { requestId: null, lines: (res.lines || []).map((l) => ({ ...ident(l), qty: count(l), shipped: count(l) })) };
     mergeCountLines();
   } else {
     P.read.lines = (res.lines || []).map((l) => ({ ...ident(l), qty: count(l), base: l.base_unit_cost, share: Number(l.decoration_per_unit) || 0, landed: l.unit_cost, new_cost: prCents(l.unit_cost), typed: false, skip: false }));
@@ -3301,8 +3309,8 @@ function progSlipHtml(r) {
   return `<p><strong>Packing slip read.</strong> Its lines are in the list under <em>What to add</em>.</p>
     <div class="row">${prField("vendor", "Vendor", h.vendor)}${prField("order_no", "Order number", h.order_no, "", "field narrow")}${prField("date", "Date", h.date, 'type="date"', "field narrow")}</div>
     ${r.notes ? `<p class="hint">${esc(r.notes)}</p>` : ""}
-    <p class="hint">A slip lists everything that shipped, employees' own orders and the extras together. For each line, enter how many go into stock: 0 when all of them were someone's order. A line with 0 still adds its item to Employee Apparel, with nothing on hand.</p>
-    <div class="btn-row"><button class="btn small" id="prAll">All of it into stock</button><button class="btn small" id="prNone">None of it</button><button class="btn small" id="prDiscard">Discard this slip</button></div>`;
+    <p class="hint">Each line is filled in with what the slip lists, and all of it goes into stock: employees' own orders are given out from stock afterwards, under Give out. Change a number only when what arrived differs from the slip.</p>
+    <div class="btn-row"><button class="btn small" id="prDiscard">Discard this slip</button></div>`;
 }
 const progInvoiceLive = (r) => r.lines.filter((l) => !l.skip);
 const progInvoiceItems = (r) => new Set(progInvoiceLive(r).map((l) => l.item_id || progKey(l.style_no, l.color, l.size))).size;
@@ -3360,7 +3368,6 @@ $("prReview").addEventListener("click", async (e) => {
   if (r.state !== "open") return;
   if (ed) return openProgLineEdit(r.lines[+ed.dataset.redit], () => { saveCountDraft(); renderProgRead(); });
   if (id === "prDiscard") return discardProgRead(`Discard this ${PROG_DOC_WORDS[r.type]}?`);
-  if (id === "prAll" || id === "prNone") { P.count.lines.forEach((l) => { if (l.shipped != null) l.qty = id === "prAll" ? l.shipped : 0; }); saveCountDraft(); return renderCount(); }
   if (id === "prSwitch") {
     if (r.type === "invoice" && P.count.lines.length) return toast("Add the lines already listed to stock, or clear them with Start over, first.", true);
     if (r.type === "packing_slip") P.count = { requestId: null, lines: [] };
@@ -3376,6 +3383,8 @@ async function saveProgInvoice() {
   if (live.some(lineNeeds)) return toast("Some lines need a style number and name. Use Edit on them, or tick Skip.", true);
   if (live.some((l) => l.new_cost === "" || isNaN(Number(l.new_cost)) || Number(l.new_cost) < 0)) return toast("Enter a cost for every line, or tick Skip.", true);
   if ([h.total, h.setup_fees].some((v) => v !== "" && (isNaN(Number(v)) || Number(v) < 0))) return toast("The invoice total and set-up fees must be numbers.", true);
+  // The coding report for accounting is made from the total, and a saved invoice's figures can't be changed.
+  if (h.total === "" && !confirm("Save this invoice without its total? Accounting's coding report needs the total, and adding it later means deleting the invoice and reading it again.")) return;
   const groups = new Map();
   live.forEach((l) => {
     const k = l.item_id || progKey(l.style_no, l.color, l.size), g = groups.get(k) || { l, w: 0, sum: 0, qty: 0 }, w = l.qty > 0 ? l.qty : 1;
@@ -3401,11 +3410,14 @@ async function saveProgInvoice() {
     <p>${data.already_saved ? "This invoice had already been saved, so nothing changed a second time." : `Cost set on ${plural(data.costs_set, "item")}${data.items_created ? `. ${plural(data.items_created, "new item")} added, with nothing on hand` : ""}.`}</p>
     ${(data.kept || []).length ? `<p class="hint">${plural(data.kept.length, "item keeps", "items keep")} the cost from an invoice with a later date${kept.length ? `: ${esc(kept.join(", "))}` : ""}.</p>` : ""}
     <p class="hint">Employee prices were not changed. Set them with Edit on the Inventory list.</p>
+    ${header.total != null && P.reportsReady ? `<p class="hint">For accounting: once this order's pieces have been given out, make the invoice's coding report with <strong>Paperwork → Report</strong>.</p>` : ""}
     <div class="btn-row"><button class="btn primary block" onclick="closeModal()">Done</button></div>`);
 }
 
 /* ---------- Give out ---------- */
-const giveCharge = () => document.querySelector('input[name="pgCharge"]:checked')?.value || "employee";
+// Charge a department is the usual case (the owner, 2026-12-14): a piece is charged to its recipient's department whether or
+// not the employee paid for part of their order, because accounting credits the department with what they paid.
+const giveCharge = () => document.querySelector('input[name="pgCharge"]:checked')?.value || "department";
 // An employee pays the rounded employee price; a department is charged the cost. Blank when the item has none yet.
 function givePrice(it) {
   const v = giveCharge() === "employee" ? it.employee_price : it.unit_cost;
@@ -3442,8 +3454,8 @@ function renderGive() {
   const type = giveCharge();
   $("pgChargeDeptField").style.display = type === "department" ? "" : "none";
   $("pgNotesLabel").textContent = type === "none" ? "Reason for no charge" : "Notes (optional)";
-  $("pgChargeHint").textContent = type === "employee" ? "The employee is charged each item's employee price."
-    : type === "department" ? "The department is charged each item's cost, which can differ from the employee price."
+  $("pgChargeHint").textContent = type === "employee" ? "The employee is charged each item's employee price. No department is charged, so it won't be on an invoice's coding report."
+    : type === "department" ? "The department is charged each item's cost. Use this even when the employee paid for part of their order: accounting credits their department with what they paid."
     : "Nothing is charged. Say why, for example a replacement for a damaged one.";
   $("pgPriceHead").style.display = type === "none" ? "none" : "";
   $("pgTable").querySelector("tbody").innerHTML = P.give.lines.length ? P.give.lines.map((l, n) => {
@@ -3491,7 +3503,7 @@ $("pgTable").addEventListener("click", (e) => { const d = e.target.closest("[dat
 function clearGive() {
   P.give = { requestId: null, lines: [], chargeDeptPicked: false };
   ["pgName", "pgNotes", "pgSearch"].forEach((id) => { $(id).value = ""; }); $("pgDept").value = ""; $("pgChargeDept").value = "";
-  document.querySelector('input[name="pgCharge"][value="employee"]').checked = true;
+  document.querySelector('input[name="pgCharge"][value="department"]').checked = true;
   $("pgList").style.display = "none";
   renderGive();
 }
@@ -3591,13 +3603,13 @@ $("phCsvBtn").addEventListener("click", () => {
 function progDocDid(d) {
   if (!d.processed_at) return `<span class="sub">Not used yet</span>`;
   if (d.doc_type === "packing_slip") return `Received ${pieces(P.docPieces[d.id] || 0)}`;
-  return `Cost set on ${plural(P.docCosts[d.id] || 0, "item")}${Number(d.setup_fees) ? `, set-up ${money(d.setup_fees)}` : ""}`;
+  return `Cost set on ${plural(P.docCosts[d.id] || 0, "item")}${Number(d.setup_fees) ? `, set-up ${money(d.setup_fees)}` : ""}${P.docReports[d.id] ? ", coded" : ""}`;
 }
 function renderProgDocs() {
   $("pdTable").querySelector("tbody").innerHTML = P.docs.length ? P.docs.map((d) => `<tr><td>${esc(shortDay(d.created_at))}</td><td>${d.doc_type === "invoice" ? "Invoice" : "Packing slip"}</td>
       <td>${esc(d.vendor || "")}</td><td>${esc((d.doc_type === "invoice" ? d.invoice_no : d.order_no) || "")}</td><td>${d.doc_date ? esc(shortDay(d.doc_date + "T12:00:00")) : ""}</td>
       <td>${progDocDid(d)}</td><td>${esc(userName(d.uploaded_by))}</td>
-      <td class="actions"><button class="btn small" data-dopen="${d.id}">Open</button>${d.processed_at ? "" : `<button class="btn small" data-dread="${d.id}">Read</button>`}<button class="btn small" data-ddel="${d.id}">Delete</button></td></tr>`).join("")
+      <td class="actions"><button class="btn small" data-dopen="${d.id}">Open</button>${d.processed_at ? "" : `<button class="btn small" data-dread="${d.id}">Read</button>`}${d.processed_at && d.doc_type === "invoice" && P.reportsReady ? `<button class="btn small" data-dreport="${d.id}">Report</button>` : ""}<button class="btn small" data-ddel="${d.id}">Delete</button></td></tr>`).join("")
     : `<tr><td colspan="8" class="empty">No ${S.testMode ? "test " : ""}packing slips or invoices read yet. Read one under Add items.</td></tr>`;
 }
 async function openProgDoc(id) {
@@ -3626,7 +3638,8 @@ async function askDeleteProgDoc(id, btn) {
   const what = !v.processed ? "Nothing was recorded from it."
     : d.doc_type === "packing_slip" ? `The ${pieces(v.pieces)} it added ${v.pieces === 1 ? "comes" : "come"} back out of stock.`
     : `${v.costs_put_back ? `${plural(v.costs_put_back, "cost goes", "costs go")} back to what ${v.costs_put_back === 1 ? "it was" : "they were"} before.` : "No costs change."}${v.costs_left ? ` ${plural(v.costs_left, "cost")} changed since ${v.costs_left === 1 ? "stays as it is" : "stay as they are"}.` : ""}`;
-  if (!confirm(`Delete this ${word} and its file? ${what}`)) return;
+  const coded = P.docReports[id] ? " Its coding report is deleted too, so the give-outs on it go on the next invoice's report instead." : "";
+  if (!confirm(`Delete this ${word} and its file? ${what}${coded}`)) return;
   btn.disabled = true;
   if (await deleteProgDoc(d)) toast(`${word[0].toUpperCase() + word.slice(1)} deleted`);
   await loadProgram();
@@ -3634,6 +3647,8 @@ async function askDeleteProgDoc(id, btn) {
 $("pdTable").addEventListener("click", async (e) => {
   const o = e.target.closest("[data-dopen]"); if (o) return openProgDoc(o.dataset.dopen);
   const x = e.target.closest("[data-ddel]"); if (x) return askDeleteProgDoc(x.dataset.ddel, x);
+  const rp = e.target.closest("[data-dreport]");
+  if (rp) { if (rp.disabled) return; rp.disabled = true; await openProgCoding(rp.dataset.dreport); rp.disabled = false; return; }
   const rd = e.target.closest("[data-dread]"); if (!rd) return;
   const d = P.docs.find((v) => v.id === rd.dataset.dread); if (!d || P.reading || P.saving) return;
   if (P.read && P.read.doc.id === d.id) return showProgSub("count");
@@ -3642,6 +3657,93 @@ $("pdTable").addEventListener("click", async (e) => {
   showProgSub("count"); window.scrollTo(0, 0);
   readProgDoc(d);
 });
+
+/* ---------- Paperwork: an invoice's coding report for accounting ----------
+   The program's own copy of the high-vis coding report (Admin, Documents, Report), on the program's own tables. Set-up
+   fees come off the invoice total first and are shown under department 10; what is still to charge on give-outs charged
+   to a department fills the rest, oldest first; what they don't fill is Stock Up, the extras kept for later. All of it is
+   worked out by apparel.program_coding_report(), and a saved report is shown as it was saved. */
+async function openProgCoding(docId, save = false) {
+  const { data, error } = await sb.rpc("program_coding_report", { p_document_id: docId, p_save: save });
+  if (error) { progFail(error, save ? "Couldn't save the coding report" : "Couldn't build the coding report"); return false; }
+  P.coding = data;
+  if (save) { toast("Coding report saved"); await loadProgram(); }
+  renderProgCoding();
+  return true;
+}
+// One row per department code, then Stock Up. The amounts add up to the invoice total.
+function progCodingSummary(d) {
+  const r = d.report, by = new Map();
+  const add = (code, part, amount) => { if (!by.has(code)) by.set(code, { code, amount: 0, parts: {} }); const g = by.get(code); g.amount += amount; g.parts[part] = (g.parts[part] || 0) + amount; };
+  const codeOf = (l) => l.dept_code || (l.dept_name ? `${l.dept_name} (no code)` : "No department");
+  d.lines.forEach((l) => add(codeOf(l), "Give-outs", Number(l.amount)));
+  if (Number(r.setup_fees)) add(SETUP_FEE_DEPT_CODE, "Set-up fees", Number(r.setup_fees));
+  const rows = [...by.values()].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  if (Number(r.stock_up)) rows.push({ code: "Stock Up", amount: Number(r.stock_up), parts: {} });
+  return { rows, codeOf };
+}
+function progCodingHtml(d) {
+  const r = d.report, v = d.invoice, { rows, codeOf } = progCodingSummary(d);
+  const day = (iso) => new Date(iso).toLocaleDateString();
+  const summary = rows.map((g) => { const parts = Object.entries(g.parts); return `<tr><td><strong>${esc(g.code)}</strong></td><td>${parts.length > 1 || (parts[0] && parts[0][0] !== "Give-outs") ? esc(parts.map(([k, a]) => `${k} ${money(a)}`).join(" + ")) : ""}</td><td class="num">${money(g.amount)}</td></tr>`; }).join("");
+  const groups = rows.filter((g) => g.code !== "Stock Up").map((g) => {
+    const ls = d.lines.filter((l) => codeOf(l) === g.code);
+    const extra = Number(r.setup_fees) && g.code === SETUP_FEE_DEPT_CODE ? `<tr><td></td><td></td><td>Vendor set-up fees on this invoice</td><td class="num"></td><td class="num"></td><td class="num">${money(r.setup_fees)}</td></tr>` : "";
+    return `<h3>Dept ${esc(g.code)} <span class="rep-total">${money(g.amount)}</span></h3>
+      <table><thead><tr><th>Date</th><th>Given to</th><th>Item</th><th class="num">Qty</th><th class="num">Unit cost</th><th class="num">Total</th></tr></thead><tbody>
+      ${ls.map((l) => `<tr><td>${day(l.date)}</td><td>${esc(l.recipient || "")}</td><td>${esc(progLabel({ name: l.item, color: l.color, size: l.size }))} (${esc(l.style_no)})${isPart(l) ? `<br><span class="rep-part">Part of a ${money(l.full_amount)} give-out</span>` : ""}</td><td class="num">${l.qty}</td><td class="num">${money(l.unit_cost)}</td><td class="num">${money(l.amount)}</td></tr>`).join("")}${extra}</tbody></table>`;
+  }).join("");
+  return `<div class="coding-report">
+    <h2>Employee Apparel invoice coding report${r.is_test ? " (TEST)" : ""}</h2>
+    <p class="rep-head"><strong>${esc(v.vendor || "")}</strong> · Invoice ${esc(v.invoice_no || "(no number)")}${v.invoice_date ? " · " + esc(fmtDate(v.invoice_date)) : ""} · Total <strong>${money(r.invoice_total)}</strong>${d.saved ? `<br>Report saved ${esc(whenDone(r.created_at))}` : ""}</p>
+    <table><thead><tr><th>Dept code</th><th></th><th class="num">Amount</th></tr></thead><tbody>${summary}
+      <tr class="rep-sum"><td><strong>Invoice total</strong></td><td></td><td class="num"><strong>${money(rows.reduce((t, g) => t + g.amount, 0))}</strong></td></tr></tbody></table>
+    ${r.carried_count ? `<p class="rep-note">${money(r.carried_total)} on ${plural(r.carried_count, "give-out")} didn't fit on this invoice and carries over to the next one.</p>` : ""}
+    ${groups || `<p class="rep-note">No give-outs charged to a department were waiting, so nothing is charged to departments on this invoice.</p>`}
+  </div>`;
+}
+function renderProgCoding() {
+  const d = P.coding; if (!d) return;
+  $("modal").classList.add("wide");
+  openModal(`${d.saved ? "" : `<div class="callout">Preview. Nothing is saved yet. Saving puts these give-outs on this invoice, so they won't be charged again on the next one. Make it once this order's pieces have been given out: anything given out after it is saved goes on the next invoice's report.</div>`}
+    ${progCodingHtml(d)}
+    <div class="btn-row">${d.saved
+      ? `<button class="btn primary" id="pcrPrint">Print or save as PDF</button><button class="btn" id="pcrCsv">Download CSV</button><button class="btn danger" id="pcrDelete">Delete report</button>`
+      : `<button class="btn primary" id="pcrSave">Save report</button>`}<button class="btn" onclick="closeModal()">Close</button></div>`);
+  // The button locks while saving, and the database keeps one report per invoice, so a second tap can't save two.
+  if ($("pcrSave")) $("pcrSave").addEventListener("click", async () => { const b = $("pcrSave"); if (b.disabled) return; b.disabled = true; if (!(await openProgCoding(d.invoice.id, true)) && $("pcrSave")) $("pcrSave").disabled = false; });
+  if ($("pcrPrint")) $("pcrPrint").addEventListener("click", () => printProgCoding(d));
+  if ($("pcrCsv")) $("pcrCsv").addEventListener("click", () => downloadProgCodingCsv(d));
+  if ($("pcrDelete")) $("pcrDelete").addEventListener("click", async () => {
+    const b = $("pcrDelete"); if (b.disabled) return;
+    if (!confirm(`Delete this coding report? What it charged on its ${plural(d.lines.length, "give-out")} will go on the next invoice's report instead. If accounting already has it, let them know.`)) return;
+    b.disabled = true;
+    const { error } = await sb.rpc("program_delete_coding_report", { p_id: d.report.id });
+    if (error) { b.disabled = false; return progFail(error, "Couldn't delete the report"); }
+    P.coding = null; closeModal(); toast("Coding report deleted"); await loadProgram();
+  });
+}
+// Printing uses the browser's own dialog, where "Save as PDF" is a destination.
+function printProgCoding(d) {
+  $("reportSheet").innerHTML = progCodingHtml(d);
+  const page = document.createElement("style"); page.textContent = "@page { size: letter; margin: 0.6in; }";
+  document.head.appendChild(page); document.body.classList.add("print-report");
+  const done = () => { document.body.classList.remove("print-report"); page.remove(); $("reportSheet").innerHTML = ""; window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  setTimeout(() => window.print(), 100);
+}
+function downloadProgCodingCsv(d) {
+  const r = d.report, v = d.invoice, { codeOf } = progCodingSummary(d);
+  const cell = (x) => `"${String(x ?? "").replace(/"/g, '""')}"`;
+  const head = [v.invoice_no || "", v.vendor || "", v.invoice_date || ""];
+  const lines = [["Invoice no.", "Vendor", "Invoice date", "Dept code", "Type", "Date", "Given to", "Style number", "Item", "Colour", "Size", "Qty", "Unit cost", "Amount", "Give-out total"].map(cell).join(",")];
+  d.lines.forEach((l) => lines.push([...head, codeOf(l), isPart(l) ? "Give-out (part)" : "Give-out", new Date(l.date).toLocaleDateString(), l.recipient, l.style_no, l.item, l.color, l.size, l.qty, Number(l.unit_cost).toFixed(2), Number(l.amount).toFixed(2), Number(l.full_amount).toFixed(2)].map(cell).join(",")));
+  const extra = (code, type, amount) => { if (Number(amount)) lines.push([...head, code, type, "", "", "", "", "", "", "", "", Number(amount).toFixed(2)].map(cell).join(",")); };
+  extra(SETUP_FEE_DEPT_CODE, "Set-up fees", r.setup_fees); extra("Stock Up", "Stock Up", r.stock_up);
+  const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `${r.is_test ? "TEST-" : ""}employee-apparel-coding-invoice-${String(v.invoice_no || "no-number").replace(/[^\w.\-]+/g, "_")}.csv`; a.click(); URL.revokeObjectURL(a.href);
+}
 
 /* ---------- Test data ---------- */
 $("progClearTestBtn").addEventListener("click", async () => {

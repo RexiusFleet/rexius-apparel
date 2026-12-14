@@ -915,7 +915,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when these files are run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210180000_employee_apparel_no_boxes", "20261214120000_employee_apparel_paperwork"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210180000_employee_apparel_no_boxes", "20261214120000_employee_apparel_paperwork", "20261214200000_employee_apparel_coding_reports"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -988,7 +988,21 @@ async function programSetup() {
   const invoice = async (id, lines, { request, header = {}, test = false } = {}) => (await s.one("select apparel.program_apply_invoice($1, $2, $3, $4, $5) r",
     [request || nextId(), id, { vendor: "Sample Embroidery Co.", invoice_no: "1001", date: "2027-03-05", total: "500.00", setup_fees: "30", ...header }, lines, test])).r;
   const cost = async (size) => { const r = await s.one("select unit_cost, employee_price from apparel.program_items where size = $1 and not is_test", [size]); return [r.unit_cost == null ? null : Number(r.unit_cost), r.employee_price == null ? null : Number(r.employee_price)]; };
-  return { ...base, add, polo, stock, itemId, setCount, give, doc, receive, invoice, cost };
+  // A give-out of M polos charged to a department at $20 each, on a fixed March day, so the oldest-first order is exact.
+  const out = async (qty, day, { dept = dept20, price = 20, test = false, ...extra } = {}) => {
+    const g = (await give({ charge_type: "department", charge_department_id: dept, ...extra }, [{ item_id: await itemId("M", test), qty, unit_price: price }], { test })).give_outs[0];
+    await s.q("update apparel.program_give_outs set given_at = $2 where id = $1", [g.id, `2027-03-${String(day).padStart(2, "0")}T12:00:00Z`]);
+    return g.id;
+  };
+  // An invoice saved with a total and set-up fees, ready for its coding report.
+  const billed = async (total, setup = 0, { no = `B${total}`, test = false } = {}) => {
+    const id = await doc("invoice", { test });
+    await invoice(id, [polo("M", 0, { new_cost: 20 })], { header: { invoice_no: no, total: total == null ? null : String(total), setup_fees: String(setup) }, test });
+    return id;
+  };
+  const report = async (id, save = false) => (await s.one("select apparel.program_coding_report($1, $2) r", [id, save])).r;
+  const figures = (r) => ({ total: Number(r.report.invoice_total), setup: Number(r.report.setup_fees), charges: Number(r.report.charges_total), stock_up: Number(r.report.stock_up), carried: [r.report.carried_count, Number(r.report.carried_total)] });
+  return { ...base, add, polo, stock, itemId, setCount, give, doc, receive, invoice, cost, out, billed, report, figures };
 }
 
 test("Employee Apparel: only admins can read it, and the page can change nothing but item details", async () => {
@@ -996,7 +1010,7 @@ test("Employee Apparel: only admins can read it, and the page can change nothing
   await add([polo("M", 3)]);
   const item = await itemId("M");
   await s.as(pat, async () => {
-    for (const t of ["program_items", "program_moves", "program_give_outs", "program_stock", "program_documents", "program_cost_updates"])
+    for (const t of ["program_items", "program_moves", "program_give_outs", "program_stock", "program_documents", "program_cost_updates", "program_coding_reports", "program_coding_report_lines"])
       assert.equal((await s.q(`select 1 from apparel.${t}`)).length, 0, `${t} is hidden from checkout users`);
     assert.match(await s.fails(() => s.q("select apparel.program_add_stock(gen_random_uuid(), $1)", [[polo("L", 1)]])), /Only admins/);
     assert.match(await s.fails(() => s.q("select apparel.program_set_count($1, 9)", [item])), /Only admins/);
@@ -1290,6 +1304,126 @@ test("Employee Apparel paperwork: test and real are kept apart, clearing test da
   assert.equal((await s.one("select count(*)::int n from apparel.program_documents")).n, 2, "real paperwork stays");
   assert.deepEqual(await snap(), before);
   assert.equal(await onHand(item), 4);
+});
+
+test("Employee Apparel coding report: department give-outs fill the invoice after set-up fees, and the rest is Stock Up", async () => {
+  const { s, admin, pat, dept10, add, polo, itemId, give, out, billed, report, figures } = await programSetup();
+  await add([polo("M", 40)]);
+  const a = await out(5, 1), b = await out(10, 2, { dept: dept10 });
+  // Give-outs that charge no department are never on a report.
+  await give({}, [{ item_id: await itemId("M"), qty: 1, unit_price: 25 }]);
+  await give({ charge_type: "none", notes: "Replacement" }, [{ item_id: await itemId("M"), qty: 1 }]);
+  const inv = await billed(500, 30);
+
+  const pre = await report(inv);
+  assert.equal(pre.saved, false);
+  assert.deepEqual(figures(pre), { total: 500, setup: 30, charges: 300, stock_up: 170, carried: [0, 0] });
+  assert.deepEqual(pre.lines.map((l) => [l.id, l.dept_code, l.recipient, l.item, l.color, l.size, l.style_no, l.qty, Number(l.unit_cost), Number(l.amount), Number(l.full_amount)]),
+    [[a, "20", "Jo Sample", "Sample Polo", "Navy", "M", "ZZ100", 5, 20, 100, 100], [b, "10", "Jo Sample", "Sample Polo", "Navy", "M", "ZZ100", 10, 20, 200, 200]]);
+  assert.deepEqual({ vendor: pre.invoice.vendor, no: pre.invoice.invoice_no, date: pre.invoice.invoice_date }, { vendor: "Sample Embroidery Co.", no: "B500", date: "2027-03-05" });
+  assert.equal((await s.one("select count(*)::int n from apparel.program_coding_reports")).n, 0, "a preview saves nothing");
+
+  const saved = await report(inv, true);
+  assert.equal(saved.saved, true);
+  assert.deepEqual(figures(saved), figures(pre));
+  assert.deepEqual(await s.one("select created_by, is_test from apparel.program_coding_reports"), { created_by: admin, is_test: false });
+  // Saved once: asking again returns it as saved, whatever is given out afterwards.
+  await out(2, 3);
+  const again = await report(inv, true);
+  assert.deepEqual([again.report.id, figures(again), again.lines.length], [saved.report.id, figures(saved), 2]);
+  assert.equal((await s.one("select count(*)::int n from apparel.program_coding_report_lines")).n, 2);
+
+  // Admins only, and read-only from the page.
+  await s.as(pat, async () => {
+    assert.match(await s.fails(() => s.q("select apparel.program_coding_report($1)", [inv])), /Only admins/);
+    assert.match(await s.fails(() => s.q("select apparel.program_delete_coding_report($1)", [saved.report.id])), /Only admins/);
+  });
+  await s.as(admin, async () => {
+    assert.equal((await s.q("select 1 from apparel.program_coding_reports")).length, 1);
+    assert.match(await s.fails(() => s.q("delete from apparel.program_coding_reports")), /permission denied/);
+    assert.match(await s.fails(() => s.q("update apparel.program_coding_report_lines set amount = 0")), /permission denied/);
+    assert.match(await s.fails(() => s.q("insert into apparel.program_coding_reports (document_id, invoice_total) values ($1, 1)", [inv])), /permission denied/);
+  });
+});
+
+test("Employee Apparel coding report: the give-out at the edge is split, and the rest of it goes first on the next invoice", async () => {
+  const { s, add, polo, out, billed, report, figures } = await programSetup();
+  await add([polo("M", 40)]);
+  const a = await out(5, 1), b = await out(10, 2), c = await out(1, 3);
+  const first = await billed(250), second = await billed(100);
+
+  const one = await report(first, true);
+  assert.deepEqual(figures(one), { total: 250, setup: 0, charges: 250, stock_up: 0, carried: [2, 70] });
+  assert.deepEqual(one.lines.map((l) => [l.id, Number(l.amount), Number(l.full_amount)]), [[a, 100, 100], [b, 150, 200]]);
+
+  const two = await report(second, true);
+  assert.deepEqual(two.lines.map((l) => [l.id, Number(l.amount), Number(l.full_amount)]), [[b, 50, 200], [c, 20, 20]], "the rest of the split one comes first");
+  assert.deepEqual(figures(two), { total: 100, setup: 0, charges: 70, stock_up: 30, carried: [0, 0] });
+
+  // Deleting the first report puts what it charged back in line: a new report on that invoice takes it up again.
+  const gone = (await s.one("select apparel.program_delete_coding_report($1) r", [one.report.id])).r;
+  assert.deepEqual(gone, { document_id: first, give_outs: 2 });
+  assert.match(await s.fails(() => s.q("select apparel.program_delete_coding_report($1)", [one.report.id])), /no longer exists/);
+  const redo = await report(first);
+  assert.deepEqual(redo.lines.map((l) => [l.id, Number(l.amount)]), [[a, 100], [b, 150]]);
+  assert.deepEqual(figures(redo), { total: 250, setup: 0, charges: 250, stock_up: 0, carried: [0, 0] }, "the other 50 of the split one is still on the second report");
+});
+
+test("Employee Apparel coding report: a give-out on a saved report can't be undone until the report is deleted, and deleting the invoice frees it", async () => {
+  const { s, add, polo, stock, out, billed, report, doc, receive } = await programSetup();
+  await add([polo("M", 10)]);
+  const a = await out(2, 1);
+  const inv = await billed(100, 10);
+  const saved = await report(inv, true);
+
+  assert.match(await s.fails(() => s.q("select apparel.program_undo_give_out($1)", [a])), /on a saved invoice coding report/);
+  assert.deepEqual(await stock(), { M: 8 }, "nothing was undone");
+  // Deleting the invoice deletes its report with it.
+  const pre = (await s.one("select apparel.program_delete_document($1, true) r", [inv])).r;
+  assert.equal(pre.processed, true);
+  await s.q("select apparel.program_delete_document($1)", [inv]);
+  assert.equal((await s.one("select count(*)::int n from apparel.program_coding_reports")).n + (await s.one("select count(*)::int n from apparel.program_coding_report_lines")).n, 0);
+  await s.q("select apparel.program_undo_give_out($1)", [a]);
+  assert.deepEqual(await stock(), { M: 10 });
+  assert.equal(saved.lines.length, 1);
+
+  // Only a saved invoice with a total gets one.
+  const slip = await doc("packing_slip");
+  await receive(slip, [polo("M", 1)]);
+  assert.match(await s.fails(() => report(slip)), /Only a saved invoice/);
+  assert.match(await s.fails(async () => report(await doc("invoice"))), /Only a saved invoice/, "an invoice uploaded but never applied");
+  assert.match(await s.fails(async () => report(await billed(null, 0, { no: "NT-1" }))), /without its total/);
+  assert.match(await s.fails(() => report("00000000-0000-4000-8000-00000000ffff")), /no longer exists/);
+  // Set-up fees larger than the total can't push Stock Up below zero.
+  const tiny = await report(await billed(20, 50, { no: "S-1" }));
+  assert.deepEqual([Number(tiny.report.setup_fees), Number(tiny.report.charges_total), Number(tiny.report.stock_up)], [20, 0, 0]);
+});
+
+test("Employee Apparel coding report: test and real give-outs never share a report, clearing test data clears test reports, and high-vis reports never see any of it", async () => {
+  const { s, add, polo, stock, out, billed, report, figures, tx } = await programSetup();
+  const testDept = (await s.one("select id from apparel.departments where is_test limit 1")).id;
+  await add([polo("M", 10)]);
+  await add([polo("M", 10)], { test: true });
+  await out(1, 1);
+  await out(3, 2, { test: true, dept: testDept, recipient_department_id: testDept });
+  const real = await billed(100), tst = await billed(100, 0, { test: true });
+
+  assert.deepEqual(figures(await report(real, true)), { total: 100, setup: 0, charges: 20, stock_up: 80, carried: [0, 0] });
+  const t = await report(tst, true);
+  assert.deepEqual([figures(t).charges, t.report.is_test, t.lines[0].dept_name], [60, true, "Test Department"]);
+
+  // A high-vis invoice's report sees only high-vis check outs, and the program's sees none of those.
+  await tx("receive", 5); await tx("checkout", -1, { unit_cost: 10 });
+  const hv = (await s.one("insert into apparel.invoices (vendor, file_path, file_name, doc_type, total, uploaded_by) values ('V', 'x/hv.pdf', 'hv.pdf', 'invoice', 50, (select user_id from apparel.app_users where role = 'admin' limit 1)) returning id")).id;
+  const hvReport = (await s.one("select apparel.coding_report($1) r", [hv])).r;
+  assert.deepEqual([Number(hvReport.report.charges_total), hvReport.lines.length], [10, 1]);
+  assert.equal((await s.one("select count(*)::int n from apparel.coding_reports")).n, 0);
+
+  // Clearing test data works with a saved test report in the way, and leaves the real one.
+  const cleared = (await s.one("select apparel.program_clear_test() r")).r;
+  assert.deepEqual({ give_outs: cleared.give_outs, items: cleared.items, documents: cleared.documents }, { give_outs: 1, items: 1, documents: 1 });
+  assert.deepEqual(await s.q("select is_test from apparel.program_coding_reports"), [{ is_test: false }]);
+  assert.deepEqual(await stock(), { M: 9 });
 });
 
 test("Employee Apparel: taking the boxes out keeps every item's count, and the first file can't be run again by mistake", async () => {
