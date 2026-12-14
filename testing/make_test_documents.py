@@ -1,4 +1,4 @@
-"""Builds the sample documents for trying the Receive tab in test mode:
+"""Builds the sample documents for trying the Receive tab and Employee Apparel in test mode:
 
 testing/test-packing-slip.pdf
     A fictional vendor's packing list for the Test Product (TEST-S, TEST-M,
@@ -13,6 +13,21 @@ testing/test-invoice.pdf
     ($10.00 garment + $1.50 logos), set-up fees $12.00 for department 10's
     report (in test mode, the test department), freight $9.50 not in item
     cost, and totals matching $159.50. No stock is added.
+
+testing/test-program-packing-slip.pdf
+    For the Employee Apparel tab (Add items). The same fictional vendor's
+    packing list for order TEST-0002: Sample Polo (style ZZ100) in Navy,
+    5 in M and 4 in L, and 1 Sample Fleece (ZZ200) in Grey XL. Read it as a
+    packing slip. Expected review: three lines listing 5, 4 and 1 on the slip
+    (10 pieces), each waiting for how many go into stock.
+
+testing/test-program-invoice.pdf
+    The invoice for that order, TEST-0002: polos at $14.00, the fleece at
+    $30.00, embroidery at $2.50 a piece, a digitizing set-up fee and freight.
+    Read it as an invoice. Expected review: new cost $16.50 on each polo and
+    $32.50 on the fleece, set-up fees $35.00, freight $12.00 not in item cost,
+    and totals matching $228.00. No stock is added and no employee price
+    changes.
 
 Standard library only, so it runs anywhere:
     python3 testing/make_test_documents.py
@@ -193,6 +208,77 @@ def draw_packing_slip():
     text(L, 286, "SAMPLE FOR TESTING ONLY. Test Vendor Co. is not a real company.", 9, grey=0.35)
 
 
+PROGRAM_ROWS = [("ZZ100", "Sample Polo", "Navy", "M", 5, "14.00"), ("ZZ100", "Sample Polo", "Navy", "L", 4, "14.00"),
+                ("ZZ200", "Sample Fleece", "Grey", "XL", 1, "30.00")]
+
+
+def program_head(title, facts, banner):
+    ops.append("BT 0.93 g /F2 150 Tf 0.8192 0.5736 -0.5736 0.8192 150 230 Tm (TEST) Tj ET")
+    text(L, 730, "TEST VENDOR CO.", 18, bold=True)
+    text(L, 714, "100 Example Way")
+    text(L, 701, "Testville, OR 00000")
+    text(L, 688, "(555) 010-0100")
+    text(R, 726, title, 24, bold=True, align="right")
+    for i, (label, value) in enumerate(facts):
+        y = 706 - 13 * i
+        text(400, y, label, 10, grey=0.35)
+        text(R, y, value, 10, bold=True, align="right")
+    box(L, 626, R - L, 28, (0.99, 0.92, 0.87))
+    text(L + 10, 636, banner, 10, bold=True)
+    text(L, 600, "SHIP TO", 9, bold=True, grey=0.35)
+    text(L, 586, "Rexius")
+    text(L, 573, "Employee apparel program (testing)")
+
+
+def table(cols, rows, y=512):
+    box(L, 528, R - L, 18, (0.90, 0.91, 0.90))
+    for x, label, align in cols:
+        text(x, 534, label, 8.5, bold=True, align=align)
+    for row in rows:
+        for (x, _, align), value in zip(cols, row):
+            if value:
+                text(x, y, value, 10, align=align)
+        rule(L, y - 8, R, y - 8, grey=0.8)
+        y -= 22
+    return y
+
+
+def draw_program_packing_slip():
+    program_head("PACKING LIST", [("Order no.", "TEST-0002"), ("Ship date", "12/01/2026"), ("Ship via", "Ground")],
+                 "TEST DOCUMENT - NOT A REAL SHIPMENT. Made for trying out the Rexius apparel app.")
+    cols = [(L + 4, "STYLE", "left"), (114, "DESCRIPTION", "left"), (250, "COLOR", "left"), (340, "SIZE", "left"),
+            (420, "ORDERED", "right"), (480, "SHIPPED", "right"), (R - 4, "BACKORDER", "right")]
+    y = table(cols, [[style, name, color, size, str(qty), str(qty), "0"] for style, name, color, size, qty, _ in PROGRAM_ROWS])
+    text(400, y - 18, "Pieces shipped", 10)
+    text(R - 4, y - 18, str(sum(r[4] for r in PROGRAM_ROWS)), 10, bold=True, align="right")
+    text(L, 300, "Please check your shipment against this list. Questions? Call (555) 010-0100.", 10, grey=0.35)
+    text(L, 286, "SAMPLE FOR TESTING ONLY. Test Vendor Co. is not a real company.", 9, grey=0.35)
+
+
+def draw_program_invoice():
+    program_head("INVOICE", [("Invoice no.", "TEST-0002"), ("Invoice date", "12/05/2026"), ("Terms", "Net 30"), ("Order no.", "TEST-0002")],
+                 "TEST DOCUMENT - NOT A REAL INVOICE. Made for trying out the Rexius apparel app. Do not pay.")
+    cols = [(L + 4, "STYLE", "left"), (104, "DESCRIPTION", "left"), (250, "COLOR", "left"), (350, "SIZE", "left"),
+            (446, "QTY", "right"), (502, "UNIT PRICE", "right"), (R - 4, "AMOUNT", "right")]
+    rows = [[style, name, color, size, str(qty), price, f"{qty * float(price):.2f}"] for style, name, color, size, qty, price in PROGRAM_ROWS]
+    rows += [["EMB-1", "Embroidery, left chest logo", "", "", "10", "2.50", "25.00"],
+             ["SETUP", "Digitizing set-up fee", "", "", "1", "35.00", "35.00"]]
+    y = table(cols, rows)
+    for i, (label, value) in enumerate([("Subtotal", "216.00"), ("Freight", "12.00"), ("Sales tax", "0.00")]):
+        yy = y - 18 - 16 * i
+        text(400, yy, label)
+        text(R - 4, yy, value, align="right")
+    rule(400, y - 62, R, y - 62, grey=0.2, w=1)
+    text(400, y - 78, "TOTAL DUE", 11, bold=True)
+    text(R - 4, y - 78, "$228.00", 11, bold=True, align="right")
+    text(L, 250, "Thank you for your business. Questions? Call (555) 010-0100.", 10, grey=0.35)
+    text(L, 236, "SAMPLE FOR TESTING ONLY. Test Vendor Co. is not a real company.", 9, grey=0.35)
+
+
+draw_program_packing_slip()
+write_pdf("test-program-packing-slip.pdf", "Test packing list TEST-0002")
+draw_program_invoice()
+write_pdf("test-program-invoice.pdf", "Test invoice TEST-0002")
 draw_packing_slip()
 write_pdf("test-packing-slip.pdf", "Test packing list TEST-0001")
 draw_invoice()

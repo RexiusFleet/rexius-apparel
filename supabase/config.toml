@@ -26,3 +26,9 @@ verify_jwt = false
 # The function trusts only what the Rexius app's server tells it about the one-time code,
 # and signs in only people an admin has added with that employee number.
 verify_jwt = false
+
+[functions.program-extract]
+# The Employee Apparel Program's own copy of invoice-extract: the function verifies
+# the caller's JWT itself and requires an active admin. Uses the same
+# ANTHROPIC_API_KEY_APPAREL secret.
+verify_jwt = false

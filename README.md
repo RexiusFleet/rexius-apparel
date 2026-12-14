@@ -8,7 +8,7 @@ Internal app for issuing branded high-vis apparel, tracking inventory, and gener
 - **Live app:** https://rexiusfleet.github.io/rexius-apparel/ — served by GitHub Pages from the `main` branch, so every push to `main` goes live within a minute or two.
 - **Supabase project:** `hibjqcgitqtgmkurghlw` ("AM Projects"), shared with another app. Do not change the project-wide Auth Site URL for this app; it signs in from the Rexius app or with email and password and never sends auth emails.
 
-If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the three Edge Functions the page calls (`supabase/functions/admin-users/index.ts`, `supabase/functions/invoice-extract/index.ts` and `supabase/functions/apparel-rexius-signin/index.ts`) to the new `*.github.io` origin and redeploy them, or the browser will be blocked by CORS. Also set the `APPAREL_APP_URL` secret to the new address, so low-stock emails link to it.
+If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the four Edge Functions the page calls (`supabase/functions/admin-users/index.ts`, `supabase/functions/invoice-extract/index.ts`, `supabase/functions/program-extract/index.ts` and `supabase/functions/apparel-rexius-signin/index.ts`) to the new `*.github.io` origin and redeploy them, or the browser will be blocked by CORS. Also set the `APPAREL_APP_URL` secret to the new address, so low-stock emails link to it.
 
 ## Files
 
@@ -34,6 +34,7 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the thr
 - `supabase/migrations/20261209120000_rexius_signin.sql` — sign-in from the Rexius app: `employee_id` and `login_made_by_apparel` on `apparel.app_users` (only the Edge Functions can set them), the service-role-only `apparel.auth_user_ids_by_employee()`, and employee numbers on the Users screen's list. See "Sign-in from the Rexius app" below. Run once, the same way, before deploying `admin-users` and `apparel-rexius-signin` and pushing the page; safe to re-run.
 - `supabase/migrations/20261210120000_employee_apparel_program.sql` — the Employee Apparel Program's own inventory, as first built with stock kept by box: the `apparel.program_items`, `program_moves` and `program_give_outs` tables, the `apparel.program_stock` view, and the admin-only functions that record a give-out, undo one and clear test data. Nothing in it touches the high-vis tables. See "Employee Apparel Program" below. Run once, before the next file. Not safe to re-run once the next file has run: it stops with an error and changes nothing.
 - `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql` — takes the boxes out of the Employee Apparel Program: deletes `apparel.program_boxes` and `program_count_box()`, keeps each item's count, and adds `apparel.program_add_stock()` (adds counted stock, once per request id) and `apparel.program_set_count()` (Adjust). Run once, the same way, before pushing the page; safe to re-run.
+- `supabase/migrations/20261214120000_employee_apparel_paperwork.sql` — packing slips and invoices for the Employee Apparel Program: the `apparel.program_documents` and `program_cost_updates` tables, and `apparel.program_receive_slip()`, `program_apply_invoice()` and `program_delete_document()`. Run once, the same way, before deploying `program-extract` and pushing the page; safe to re-run.
 - `supabase/migrations/20261207120000_refuse_repeat_invoices.sql` — the same invoice can't be saved twice: no two invoices on one side of test mode with the same vendor and invoice number (a trigger on `apparel.invoices`, and `apparel.invoice_no_key`; see "The same invoice twice" below). Its check query at the bottom lists invoices saved before it that already repeat. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261203120000_no_checkout_below_zero.sql` — a check out can't take an item below zero (a trigger on `apparel.transactions`; see "Never more than on hand" below). Its optional query at the bottom lists items already below zero. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261206120000_record_counts.sql` — last counted: `last_counted_at` and `last_counted_by` on `apparel.items` and `apparel.inventory` (filled in from earlier count adjustments the first time it runs), and the admin-only `apparel.record_count()` that Adjust count saves through. Holds the current version of `apparel.inventory`. See "Finding and counting items on Inventory" below. Run once, the same way, before pushing the page; safe to re-run.
@@ -57,6 +58,7 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the thr
 - `supabase/functions/apparel-rexius-signin/index.ts` — Edge Function that signs in someone who opened Apparel from the Rexius app. See "Sign-in from the Rexius app" below.
 - `supabase/functions/_shared/rexius.ts` — the Rexius sign-in rules both functions above use (reading the Rexius app's answer, who may sign in, which login a new user gets), tested with `node supabase/functions/_shared/rexius.test.ts`.
 - `supabase/functions/invoice-extract/` — Edge Function that reads a packing slip or invoice with Claude (`index.ts`). The fee spreading and the matching keys live in `spread.ts`, tested with `node supabase/functions/invoice-extract/spread.test.ts`; `index.html` has copies of the matching keys that must stay identical, and the same test checks that they do.
+- `supabase/functions/program-extract/` — Edge Function that reads a packing slip or invoice for the Employee Apparel Program with Claude (`index.ts`). It is the program's own copy of `invoice-extract`, matching against the program's items, and it uses `invoice-extract/spread.ts` to spread logo charges.
 - `supabase/functions/low-stock-alert/` — Edge Function that sends the queued low-stock emails from the app's Gmail account (`index.ts`). The grouping and wording live in `message.ts`, tested with `node supabase/functions/low-stock-alert/message.test.ts`.
 - `supabase/config.toml` — Supabase CLI config (turns off gateway JWT checks for all four functions; `admin-users` and `invoice-extract` verify the token themselves, and `apparel-rexius-signin` is called before anyone is signed in).
 
@@ -524,7 +526,7 @@ Under the Inventory list, admins see the three newest stock changes. **Show earl
 
 Each year Rexius offers employees a set of branded office and field wear, and extra stock is ordered for fill-ins and late starters. The **Employee Apparel** tab (admins only) keeps an inventory of those leftovers and a record of every piece given out. It is a separate inventory: the high-vis items, check outs, chargeback reports, invoice coding reports, invoice costs and low-stock emails never see it, and nothing here changes them.
 
-This is stage 1 of three. Stage 2 will read the vendor's packing slips and invoices into Add items when each year's stock arrives, the way Receive does for high-vis. Stage 3 will tie in the 2027 program's orders.
+This is stages 1 and 2 of three. Stage 2 (2026-12-14) reads the vendor's packing slips and invoices under Add items when each year's stock arrives, the way Receive does for high-vis. Still to come: a coding report for accounting from a program invoice, and stage 3, which ties in the 2027 program's orders.
 
 ### What it keeps
 
@@ -538,7 +540,7 @@ It doesn't record which box or shelf a piece is in (since 2026-12-10; the first 
 
 ### Add items
 
-**Employee Apparel → Add items.** It is for leftovers as you count through them and for new stock as it arrives (it was called Count stock for an hour on 2026-12-10). Reading a packing slip or invoice into it comes with stage 2.
+**Employee Apparel → Add items.** It is for leftovers as you count through them and for new stock as it arrives (it was called Count stock for an hour on 2026-12-10). The panel at the top reads a packing slip or invoice: see the next section.
 
 1. Add one line for each style, colour and size: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
 2. **Add to stock.** Save as often as you like, for example after each box.
@@ -551,6 +553,44 @@ It doesn't record which box or shelf a piece is in (since 2026-12-10; the first 
 - **A wrong count** is put right with **Adjust** on the Inventory list, not by adding again.
 
 A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 in L, and 4 Sample Fleece (ZZ200) in XL. That is three lines and 10 pieces. A later box with 3 more Navy M polos is one line, and the app then has 7.
+
+### Packing slips and invoices
+
+**Employee Apparel → Add items → Read a packing slip or invoice**, for when a program's order arrives. Choose which it is, then take a photo of it (on a phone or tablet) or choose a scan, photo or PDF and press **Read file**. Reading takes 20 to 60 seconds and costs a few cents. Nothing is recorded until you have checked it and saved.
+
+**A packing slip adds stock.** One slip covers employees' own orders and the extras together, so the app never assumes how much of it is stock.
+
+1. The slip's lines appear in the *What to add* list, each showing how many the slip lists. The same style, colour and size printed more than once (once per person, say) is added up into one line.
+2. For each line, enter how many go **into stock**: 0 when all of them were someone's order. **All of it into stock** and **None of it** fill in every line, and you can then change the ones that differ. The save button stays off until every line has a number.
+3. Check the vendor, order number and date, then **Receive … into stock**.
+
+- **Fixing a line.** **Edit** changes its style number, name, colour or size. A line tagged *Check* is one the reader wasn't sure of, and *Needs details* means it couldn't find a style number or name: edit or remove it. A style number, colour and size already in Employee Apparel is that item; anything else is tagged *New item* and is made when you save.
+- **A line with 0** still makes its item, with nothing on hand, so it is ready for a price and for the next count.
+- **Saved once.** The button locks while saving and the slip carries its own id, so a second tap or a retry after a lost connection adds nothing more. The database refuses a slip that has already been received.
+- **The same order again.** A second slip with the same vendor and order number asks *Receive it again?* first. Say yes only for a real second box.
+- **Costs.** A packing slip never sets a cost or a price.
+
+**An invoice sets Cost**, which is what a department is charged. It adds no stock and never changes an employee price.
+
+1. The review lists each garment line with its quantity, garment price, share of the logo charges and the **new cost** (garment plus logos), next to the cost the item has now. Logo charges (embroidery, screen printing) are spread equally over the pieces; untick the box to leave them out. Change any cost by typing over it, or tick **Skip** to leave an item's cost alone.
+2. Check the vendor, invoice number, date, total and set-up fees. The line under the table adds everything up and says whether it matches the invoice total.
+3. **Set the cost of … items.**
+
+- **Set-up fees** (digitizing, screens) are never part of an item's cost. They are kept on the invoice, with freight and tax.
+- **An item billed on more than one line** gets one cost: the average, weighted by quantity.
+- **An item not counted yet** is made, with nothing on hand.
+- **An older invoice doesn't undo a newer one.** A cost set by an invoice with a later date is kept, and the note afterwards says which.
+- **The same invoice twice** (same vendor and invoice number) is refused. To replace one with a corrected copy, delete the first under Paperwork.
+
+**The wrong type.** If you chose invoice and the paper is a packing slip, or the other way round, the review says so and offers to switch without reading it again.
+
+**Giving up.** **Discard** (or **Start over** while a slip is open) deletes the uploaded file; nothing was recorded from it. If a read fails, **Try again** or **Delete the file**. A review left open is kept through a page reload, like typed lines.
+
+**Employee Apparel → Paperwork** lists every packing slip and invoice read here, with what each did. **Open** shows the file, and for an invoice the costs it set. **Read** reads one that was uploaded and never used. **Delete** removes the document and its file and takes back what it did: a packing slip's pieces come out of stock, and an invoice's costs go back to what they were, unless changed since. It says what will happen before asking, and it refuses to delete a slip when some of what it added has already gone out (fix the counts with Adjust instead).
+
+The reader has been built without a real program packing slip or invoice to hand (2026-12-14), from how the high-vis paperwork looks. It doesn't remember vendor wording between documents the way Receive does. Expect to adjust it when the first real paperwork arrives.
+
+A made-up example: the slip for order TEST-0002 lists Sample Polo (ZZ100) Navy, 5 in M and 4 in L, and one Sample Fleece (ZZ200) Grey XL. Three of the M polos and the fleece were employees' orders, so you enter 2, 4 and 0, and 6 pieces go into stock. The invoice bills the polos at $14.00, the fleece at $30.00, embroidery at $2.50 a piece and a $35.00 digitizing fee: the polos' cost becomes $16.50, the fleece's $32.50, and the $35.00 stays on the invoice.
 
 ### Give out
 
@@ -582,16 +622,18 @@ A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 i
 
 ### Test mode
 
-Test mode has its own items and give-outs, kept apart from the real ones, and give-outs there use test departments. Anything counted while test mode is on is a test record. **Inventory → Clear Employee Apparel test data** (shown in test mode) deletes every test item and give-out here. *Clear test activity* under Admin doesn't touch them.
+Test mode has its own items, give-outs and paperwork, kept apart from the real ones, and give-outs there use test departments. Anything counted or read while test mode is on is a test record, and a document is read against the test items only. Two made-up samples are linked from the read panel in test mode: `testing/test-program-packing-slip.pdf` and `testing/test-program-invoice.pdf`. **Inventory → Clear Employee Apparel test data** (shown in test mode) deletes every test item, give-out, packing slip and invoice here, with their files. *Clear test activity* under Admin doesn't touch them.
 
 ### How it works
 
-- `apparel.program_items` (unique by style number, colour and size on each side of test mode), `apparel.program_moves` (every stock change: `count` for stock counted in, `adjust`, `give_out`; an item's count is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view, one row per item.
+- `apparel.program_items` (unique by style number, colour and size on each side of test mode), `apparel.program_moves` (every stock change: `count` for stock counted in, `receive` for a packing slip, `adjust`, `give_out`; an item's count is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view, one row per item.
 - Only active admins can read any of it. From the page they can edit an item's details and nothing else: stock and give-outs change only through `apparel.program_add_stock()`, `apparel.program_set_count()`, `apparel.program_give_out()`, `apparel.program_undo_give_out()` and `apparel.program_clear_test()`, which are admin-only and wait their turn on each item, so two saves on one item go one at a time.
 - `program_add_stock()` and `program_give_out()` each take a request id made by the page. One they have seen before changes nothing and returns the first save.
 - `program_give_out()` works out the price when none is sent (employee price or cost, by charge type), checks the departments are active and on the right side of test mode, and returns the rows it saved.
 - The `items.program` column from the first design (`highvis` on every item) is not used: program stock is in its own tables, not in `apparel.items`.
-- **Two SQL files.** `20261210120000_employee_apparel_program.sql` made the tables with stock kept by box. `20261210180000_employee_apparel_no_boxes.sql`, the same day, deleted the boxes and keeps each item's count as it was. The second is safe to re-run. Once it has run, the first stops with an error if run again and changes nothing, so a new database needs both, in order, once.
+- **Paperwork** (since 2026-12-14). `apparel.program_documents` holds each packing slip and invoice (its file is in the private `apparel-invoices` bucket under `program/`, beside the high-vis documents, which are in `apparel.invoices`). The page can add a document's row and nothing else. `apparel.program_receive_slip()` adds a slip's stock as `receive` moves tied to the document; `apparel.program_apply_invoice()` sets `program_items.unit_cost` and logs each change in `apparel.program_cost_updates`; `apparel.program_delete_document()` takes either back, with a preview first. Each takes a request id, so the same save sent twice is one save, and a document can be used once. Vendors compare with `apparel.norm_vendor` and invoice numbers with `apparel.invoice_no_key`, the same as high-vis.
+- **The reader** is the `program-extract` Edge Function: the program's own copy of `invoice-extract`, so nothing about reading high-vis paperwork changed. It is given the program's items for that side of test mode, returns one line per garment, colour and size with the manufacturer's style number, is told never to return people's names, and uses `invoice-extract/spread.ts` to spread logo charges. It writes nothing. It uses Claude Opus 5.5 and the same `ANTHROPIC_API_KEY_APPAREL` secret, and only active admins can call it.
+- **The first two SQL files.** `20261210120000_employee_apparel_program.sql` made the tables with stock kept by box. `20261210180000_employee_apparel_no_boxes.sql`, the same day, deleted the boxes and keeps each item's count as it was. The second is safe to re-run. Once it has run, the first stops with an error if run again and changes nothing, so a new database needs both, in order, once.
 
 ### Setup
 
@@ -601,6 +643,17 @@ Once, in this order:
 2. Run `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql`. The result is one row starting `boxes_table_still_there false`, then how many items, pieces and give-outs there are.
 3. Push `index.html`. Nothing to deploy. (Until both files have run, the tab shows a note saying which to run.)
 4. **Try it.** Turn on test mode. Under **Employee Apparel → Add items**, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and press **Add to stock**. Inventory shows 3 on hand. Add 2 more the same way and it shows 5; **Adjust** it back to 3. Click **Give out** on it, type a name, pick Test Department, leave *Employee pays*, type a price of 25 and record it: Inventory shows 2, and Give-outs lists it. Undo it there and Inventory is back to 3. Then **Inventory → Clear Employee Apparel test data**.
+
+For packing slips and invoices (stage 2), once, in this order:
+
+1. Run `supabase/migrations/20261214120000_employee_apparel_paperwork.sql` in the SQL Editor. The result is one row: `documents_table true, cost_updates_table true`, then how many documents there are (0 the first time). Safe to re-run.
+2. Deploy the reader, and redeploy whenever anything in `supabase/functions/program-extract/` or `supabase/functions/invoice-extract/spread.ts` changes:
+   ```bash
+   supabase functions deploy program-extract --no-verify-jwt
+   ```
+   It needs no new secret: it uses `ANTHROPIC_API_KEY_APPAREL`, already set for `invoice-extract`.
+3. Push `index.html`. (Until the SQL file has run, Add items shows a note saying so in place of the read panel, and the rest of the tab works as before.)
+4. **Try it.** Turn on test mode and open **Employee Apparel → Add items**. Download the sample packing slip from the link in the read panel, choose it and press **Read file**. Three lines appear, listing 5, 4 and 1 on the slip. Enter 2, 4 and 0 and press **Receive 6 pieces into stock**: Inventory shows 2 and 4 Sample Polos and a Sample Fleece with none. Then read the sample invoice as *An invoice*: the review shows a new cost of $16.50 on each polo and $32.50 on the fleece, set-up fees of $35.00, and totals matching $228.00. Press **Set the cost of 3 items**, and Inventory shows those costs. **Paperwork** lists both; delete the packing slip there and the 6 pieces come back out. Then **Inventory → Clear Employee Apparel test data**.
 
 ## Backups
 

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261210203230">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261214153156">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -389,6 +389,17 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 .prog-lines input { min-height: 40px; padding: 4px 8px; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--field); }
 .prog-lines input[type=number] { width: 88px; text-align: right; }
 .prog-lines .was { font-size: 13px; color: var(--mute); }
+.prog-lines tr.skipped td { opacity: .45; }
+.prog-lines .actions .btn { margin-left: 6px; }
+.prog-lines .on-phone { display: none; }
+@media (max-width: 560px) {   /* on a phone, keep the whole row on screen: the style number goes under the name, the buttons stack and notes wrap */
+  #pcTable th:first-child, #pcTable td:first-child:not(.empty) { display: none; }
+  .prog-lines .on-phone { display: block; }
+  .prog-lines .actions { white-space: normal; }
+  .prog-lines .actions .btn { display: block; margin: 0 0 6px auto; }
+  .prog-lines td.num { white-space: normal; }
+  .prog-lines input[type=number] { width: 72px; }
+}
 .prog-lines .short { font-size: 13px; font-weight: 600; color: var(--orange); }
 
 @media print {
@@ -583,6 +594,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         <button data-prog="count">Add items</button>
         <button data-prog="give">Give out</button>
         <button data-prog="history">Give-outs</button>
+        <button data-prog="docs">Paperwork</button>
       </div>
 
       <div class="prog-sub active" id="prog-stock">
@@ -602,6 +614,28 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
       </div>
 
       <div class="prog-sub" id="prog-count">
+        <div class="panel" id="prPanel">
+          <h3>Read a packing slip or invoice</h3>
+          <p class="hint">When a program's order arrives. A <strong>packing slip</strong> lists what shipped, and you say how many of each line go into stock. An <strong>invoice</strong> sets what each item costs. Nothing is recorded until you have checked it and saved.</p>
+          <div class="field"><label>This is</label>
+            <div class="choice" id="prTypeChoice">
+              <label><input type="radio" name="prType" value="packing_slip" checked>A packing slip: add stock</label>
+              <label><input type="radio" name="prType" value="invoice">An invoice: set costs</label>
+            </div></div>
+          <div class="camera-only" style="margin-bottom:14px">
+            <button class="btn primary big block" id="prCameraBtn">Take a photo of it</button>
+            <input id="prCamera" type="file" accept="image/*" capture="environment" style="display:none">
+            <p class="hint" style="margin:8px 0 0">Opens your camera and reads the photo as soon as you accept it. Lay the paper flat, fill the frame and avoid shadows. Or choose a file below.</p>
+          </div>
+          <div class="row">
+            <div class="field"><label for="prFile">Scan, photo or PDF</label><input id="prFile" type="file" accept="application/pdf,image/*"></div>
+            <div class="field" style="flex:0 0 auto"><label>&nbsp;</label><button class="btn primary" id="prReadBtn">Read file</button></div>
+          </div>
+          <p class="hint" id="prTestHint" style="display:none">Test mode: try the <a href="testing/test-program-packing-slip.pdf" download="test-program-packing-slip.pdf">sample packing slip</a> and the <a href="testing/test-program-invoice.pdf" download="test-program-invoice.pdf">sample invoice</a>. Each read costs a few cents.</p>
+          <div id="prStatus" class="hint" style="display:none;margin-bottom:12px"></div>
+          <div id="prReview" style="display:none"></div>
+        </div>
+        <div class="callout" id="prSetup" style="display:none"></div>
         <div class="panel">
           <h3>What to add</h3>
           <p class="hint">For leftovers as you count through them, and for new stock as it arrives. One line for each style, colour and size, with how many you're adding. A style number you've used before fills in its name. After each line the style, name and colour stay, so the next size is quick. Saving <strong>adds</strong> these to what's already there, so the same item turning up again is simply added again. If a count is ever wrong, set it straight with <strong>Adjust</strong> on the Inventory list.</p>
@@ -615,6 +649,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
           </div>
           <div class="table-wrap"><table id="pcTable" class="prog-lines"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">Adding</th><th></th></tr></thead><tbody></tbody></table></div>
           <div class="summary"><span id="pcTotal">0 pieces</span></div>
+          <p class="hint" id="pcNeed"></p>
           <button class="btn primary big block" id="pcSaveBtn" disabled>Add to stock</button>
           <div class="btn-row"><button class="btn small" id="pcClearBtn">Start over</button></div>
         </div>
@@ -662,6 +697,12 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
           </div>
           <p class="hint" id="phSummary"></p>
           <div class="table-wrap"><table id="phTable"><thead><tr><th>When</th><th>Recipient</th><th>Item</th><th class="num">Qty</th><th>Charge</th><th class="num">Price</th><th class="num">Total</th><th>Notes</th><th>By</th><th></th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+      <div class="prog-sub" id="prog-docs">
+        <div class="panel quiet">
+          <p class="hint">Every packing slip and invoice read under Add items, newest first. Deleting one takes back what it did: a packing slip's pieces come out of stock, and an invoice's costs go back to what they were.</p>
+          <div class="table-wrap"><table id="pdTable"><thead><tr><th>Read</th><th>Type</th><th>Vendor</th><th>Number</th><th>Dated</th><th>What it did</th><th>By</th><th></th></tr></thead><tbody></tbody></table></div>
         </div>
       </div>
     </section>
@@ -2772,10 +2813,15 @@ const PROG_DRAFT_KEY = "apparel.progAdd";
 const PROG_SETUP_MSG = "Employee Apparel needs its database update: run supabase/migrations/20261210120000_employee_apparel_program.sql (only if it has never been run) and then 20261210180000_employee_apparel_no_boxes.sql in the SQL Editor (README, Employee Apparel Program).";
 const P = {
   items: [], stock: [], recent: [], history: null, loaded: false, saving: false,
-  count: { requestId: null, lines: [] },   // lines: { item_id (null for a new item), style_no, name, color, size, qty }
+  docs: [], docPieces: {}, docCosts: {}, docsReady: true,   // paperwork read here, and what each one did
+  read: null, reading: false,   // the packing slip or invoice under review: { doc, state, type, header, requestId, lines (invoice) … }
+  // lines: { item_id (null for a new item), style_no, name, color, size, qty }. From a packing slip they also carry
+  // shipped (what the slip lists), and qty stays null until someone says how many go into stock.
+  count: { requestId: null, lines: [] },
   give: { requestId: null, lines: [], chargeDeptPicked: false }   // lines: { item_id, qty, price, typed }
 };
-const progMissing = (error) => !!error && ["PGRST205", "PGRST202", "42P01", "42883"].includes(error.code);   // the SQL hasn't been run yet
+const PROG_DOCS_SETUP_MSG = "Reading packing slips and invoices here needs its database update: run supabase/migrations/20261214120000_employee_apparel_paperwork.sql in the SQL Editor (README, Employee Apparel Program).";
+const progMissing = (error) => !!error && ["PGRST205", "PGRST202", "PGRST204", "42P01", "42883", "42703"].includes(error.code);   // the SQL hasn't been run yet
 const progFail = (error, ctx) => (progMissing(error) ? toast(PROG_SETUP_MSG, true) : fail(error, ctx));
 const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID()
   : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
@@ -2790,15 +2836,19 @@ const priceCell = (v) => (v == null ? `<span class="sub">Not set</span>` : money
 const pieces = (n) => `${n} piece${n === 1 ? "" : "s"}`;
 const progDepts = () => S.departments.filter((d) => d.active && rowInScope(d));
 // Anything typed and not yet saved, so the app doesn't reload itself onto a new version in the middle of it.
-const progBusy = () => P.count.lines.length > 0 || P.give.lines.length > 0;
+const progBusy = () => P.count.lines.length > 0 || P.give.lines.length > 0 || !!P.read || P.reading;
 
 function resetProgram() {
+  // A document under review is let go, not deleted: its file stays under Paperwork, where it can be read again.
   Object.assign(P, { items: [], stock: [], recent: [], history: null, loaded: false, saving: false,
+    docs: [], docPieces: {}, docCosts: {}, docsReady: true, read: null,
     count: { requestId: null, lines: [] }, give: { requestId: null, lines: [], chargeDeptPicked: false } });
   try { sessionStorage.removeItem(PROG_DRAFT_KEY); } catch (_) {}
   ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
-  $("pgList").style.display = "none";
+  $("pgList").style.display = "none"; $("prFile").value = "";
   document.querySelector('input[name="pgCharge"][value="employee"]').checked = true;
+  document.querySelector('input[name="prType"][value="packing_slip"]').checked = true;
+  renderProgRead();
 }
 
 async function loadProgram() {
@@ -2808,6 +2858,12 @@ async function loadProgram() {
     fetchAll(() => sb.from("program_items").select("*").eq("is_test", test).order("name").order("id")),
     fetchAll(() => sb.from("program_stock").select("*").order("item_id")),
     sb.from("program_give_outs").select("recipient_name, recipient_department_id").eq("is_test", test).order("given_at", { ascending: false }).limit(300)
+  ]);
+  // Paperwork loads on its own, so the rest still works before its SQL file has been run.
+  const [dc, dm, du] = bad3([it, st, rc]) ? [null, null, null] : await Promise.all([
+    fetchAll(() => sb.from("program_documents").select("*").eq("is_test", test).order("created_at", { ascending: false }).order("id")),
+    fetchAll(() => sb.from("program_moves").select("id, document_id, qty_change").not("document_id", "is", null).order("id")),
+    fetchAll(() => sb.from("program_cost_updates").select("id, document_id").order("id"))
   ]);
   if (test !== S.testMode || !isAdmin()) return;   // test mode was switched while it loaded
   const bad = [it, st, rc].find((r) => r.error);
@@ -2821,13 +2877,29 @@ async function loadProgram() {
   P.stock = st.data.filter((s) => ids.has(s.item_id));   // the view has both sides; keep this one's
   const seen = new Set();
   P.recent = rc.data.filter((r) => { const k = r.recipient_name.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  const docBad = [dc, dm, du].find((r) => r.error);
+  P.docsReady = !docBad;
+  $("prSetup").style.display = docBad && progMissing(docBad.error) ? "" : "none"; $("prSetup").textContent = PROG_DOCS_SETUP_MSG;
+  $("prPanel").style.display = docBad ? "none" : ""; $("prTestHint").style.display = test ? "" : "none";
+  if (docBad && !progMissing(docBad.error)) fail(docBad.error, "Couldn't load the Employee Apparel paperwork");
+  P.docs = docBad ? [] : dc.data; P.docPieces = {}; P.docCosts = {};
+  if (!docBad) {
+    dm.data.forEach((m) => { P.docPieces[m.document_id] = (P.docPieces[m.document_id] || 0) + m.qty_change; });
+    du.data.forEach((c) => { P.docCosts[c.document_id] = (P.docCosts[c.document_id] || 0) + 1; });
+  }
   if (!P.loaded) restoreCountDraft();
+  // The document under review was used or deleted somewhere else: let it go.
+  if (P.read && P.read.state === "open" && !P.docs.some((x) => x.id === P.read.doc.id && !x.processed_at)) {
+    if (P.read.type === "packing_slip") P.count = { requestId: null, lines: [] };
+    P.read = null; saveCountDraft();
+  }
   P.loaded = true;
   syncCountLines();
   P.give.lines = P.give.lines.filter((l) => progItem(l.item_id));
   renderProgram();
 }
-function renderProgram() { renderProgStock(); renderCount(); renderGive(); if (P.history) renderProgHistory(); }
+const bad3 = (list) => list.some((r) => r.error);
+function renderProgram() { renderProgStock(); renderProgRead(); renderCount(); renderGive(); renderProgDocs(); if (P.history) renderProgHistory(); }
 
 $("progNav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showProgSub(b.dataset.prog); });
 function showProgSub(name) {
@@ -2934,25 +3006,46 @@ function openProgItem(id) {
 }
 
 /* ---------- Add items ---------- */
+// What's typed and not yet saved is kept through a page reload (a phone that put the tab to sleep, say): the lines, the
+// packing slip or invoice under review, and their request ids, so a save that had already gone through can't be added again.
 function saveCountDraft() {
   try {
-    if (!P.count.lines.length) return sessionStorage.removeItem(PROG_DRAFT_KEY);
-    sessionStorage.setItem(PROG_DRAFT_KEY, JSON.stringify({ test: S.testMode, requestId: P.count.requestId, lines: P.count.lines }));
+    const read = P.read && P.read.state === "open" ? P.read : null;
+    if (!P.count.lines.length && !read) return sessionStorage.removeItem(PROG_DRAFT_KEY);
+    sessionStorage.setItem(PROG_DRAFT_KEY, JSON.stringify({ test: S.testMode, requestId: P.count.requestId, lines: P.count.lines, read }));
   } catch (_) {}
 }
-// Lines typed before the page was reloaded (a phone that put the tab to sleep, say) come back, with the same
-// request id, so a save that had already gone through can't be added again.
 function restoreCountDraft() {
   let d = null; try { d = JSON.parse(sessionStorage.getItem(PROG_DRAFT_KEY) || "null"); } catch (_) {}
-  if (!d || d.test !== S.testMode || !Array.isArray(d.lines) || !d.lines.length) return;
+  if (!d || d.test !== S.testMode || !Array.isArray(d.lines)) return;
+  // A document under review comes back only while it is still there and unused. A packing slip's lines go with it.
+  const read = d.read && P.docs.some((x) => x.id === d.read.doc?.id && !x.processed_at) ? d.read : null;
+  if ((d.read && !read && d.read.type === "packing_slip") || (!d.lines.length && !read)) return;
   P.count = { requestId: d.requestId || newRequestId(), lines: d.lines };
+  P.read = read;
 }
-// After fresh data: tie each line to its item (it may have been made since).
-function syncCountLines() {
-  P.count.lines.forEach((l) => {
-    const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(l.style_no, l.color, l.size));
-    l.item_id = it ? it.id : null;
-    if (it) Object.assign(l, { style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "" });
+const slipOpen = () => !!P.read && P.read.state === "open" && P.read.type === "packing_slip";
+// A line read from paper can be missing what makes it an item.
+const lineNeeds = (l) => (!l.item_id && (!l.style_no || !l.name) ? "Needs details" : "");
+// Ties a line to its item, if there is one with its style number, colour and size.
+function tieProgLine(l) {
+  const it = l.style_no ? P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(l.style_no, l.color, l.size)) : null;
+  l.item_id = it ? it.id : null;
+  if (it) Object.assign(l, { style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "" });
+  return l;
+}
+// After fresh data: an item may have been made since.
+function syncCountLines() { P.count.lines.forEach(tieProgLine); if (P.read && P.read.lines) P.read.lines.forEach(tieProgLine); }
+// Two lines for one style, colour and size become one.
+function mergeCountLines() {
+  const seen = new Map();
+  P.count.lines = P.count.lines.filter((l) => {
+    const k = l.style_no ? progKey(l.style_no, l.color, l.size) : null, first = k && seen.get(k);
+    if (!first) { if (k) seen.set(k, l); return true; }
+    if (l.qty != null || first.qty != null) first.qty = (first.qty || 0) + (l.qty || 0);
+    if (l.shipped != null || first.shipped != null) first.shipped = (first.shipped || 0) + (l.shipped || 0);
+    first.note = [...new Set([first.note, l.note].filter(Boolean))].join(" · "); first.check = first.check || l.check;
+    return false;
   });
 }
 function renderCount() {
@@ -2960,18 +3053,21 @@ function renderCount() {
   $("pcStyles").innerHTML = [...styles].map(([s, n]) => `<option value="${esc(s)}">${esc(n)}</option>`).join("");
   fillStyleLists();
   $("pcTable").querySelector("tbody").innerHTML = P.count.lines.length ? P.count.lines.map((l, n) => {
-    const have = l.item_id ? progOnHand(l.item_id) : 0;
+    const have = l.item_id ? progOnHand(l.item_id) : 0, need = lineNeeds(l);
     return `<tr><td>${esc(l.style_no)}</td>
-      <td>${esc(progName(l))}${l.item_id ? "" : ' <span class="pill ok">New item</span>'}</td><td>${esc(l.size || "")}</td>
-      <td class="num"><input type="number" min="0" inputmode="numeric" value="${l.qty}" data-ci="${n}" aria-label="How many ${esc(progLabel(l))} to add">${have > 0 ? `<div class="was">added to the ${have} on hand</div>` : ""}</td>
-      <td class="actions"><button class="btn small" data-cdel="${n}">Remove</button></td></tr>`;
-  }).join("") : `<tr><td colspan="5" class="empty">No lines yet. Add the first one above.</td></tr>`;
+      <td>${esc(progName(l))}${need ? ` <span class="pill low">${need}</span>` : l.item_id ? "" : ' <span class="pill ok">New item</span>'}${l.check ? ' <span class="pill low">Check</span>' : ""}<div class="was on-phone">${esc(l.style_no)}</div>${l.note ? `<div class="was">${esc(l.note)}</div>` : ""}</td><td>${esc(l.size || "")}</td>
+      <td class="num"><input type="number" min="0" inputmode="numeric" value="${l.qty ?? ""}" data-ci="${n}" aria-label="How many ${esc(progLabel(l))} to add">${l.shipped != null ? `<div class="was">${l.shipped} on the slip</div>` : ""}${have > 0 ? `<div class="was">added to the ${have} on hand</div>` : ""}</td>
+      <td class="actions"><button class="btn small" data-cedit="${n}">Edit</button><button class="btn small" data-cdel="${n}">Remove</button></td></tr>`;
+  }).join("") : `<tr><td colspan="5" class="empty">No lines yet. Add the first one above, or read a packing slip.</td></tr>`;
   renderCountTotal();
 }
 function renderCountTotal() {
-  const n = P.count.lines.reduce((a, l) => a + l.qty, 0);
-  $("pcTotal").textContent = `${pieces(n)} to add`;
-  $("pcSaveBtn").disabled = !P.count.lines.length || P.saving;
+  const lines = P.count.lines, slip = slipOpen(), n = lines.reduce((a, l) => a + (l.qty || 0), 0);
+  const blank = lines.filter((l) => l.qty == null).length, bad = lines.filter(lineNeeds).length;
+  $("pcTotal").textContent = slip ? `${pieces(n)} into stock, of ${lines.reduce((a, l) => a + (l.shipped || 0), 0)} on the slip` : `${pieces(n)} to add`;
+  $("pcNeed").textContent = bad ? `${plural(bad, "line needs", "lines need")} a style number and name: Edit or Remove.` : blank ? `Enter how many go into stock on ${plural(blank, "more line")} (0 for none).` : "";
+  $("pcSaveBtn").textContent = slip ? `Receive ${pieces(n)} into stock` : "Add to stock";
+  $("pcSaveBtn").disabled = !lines.length || P.saving || blank > 0 || bad > 0;
 }
 // Colours and sizes already used for the style being typed, and its name.
 function fillStyleLists() {
@@ -2987,16 +3083,16 @@ $("pcStyle").addEventListener("input", () => {
   if (same.length && (!box.value.trim() || box.value === pcAutoName)) { box.value = same[0].name; pcAutoName = same[0].name; }
   else if (!same.length && box.value === pcAutoName) { box.value = ""; pcAutoName = ""; }
 });
+const tidySize = (s) => { s = String(s || "").trim(); return /^[a-z0-9]{1,4}$/i.test(s) ? s.toUpperCase() : s; };   // m → M, 2xl → 2XL
 function addCountLine() {
   const style = $("pcStyle").value.trim().toUpperCase(), color = $("pcColor").value.trim(), n = parseInt($("pcCount").value);
-  let size = $("pcSize").value.trim(); if (/^[a-z0-9]{1,4}$/i.test(size)) size = size.toUpperCase();   // m → M, 2xl → 2XL
-  const name = $("pcProdName").value.trim();
+  const size = tidySize($("pcSize").value), name = $("pcProdName").value.trim();
   if (!style) { $("pcStyle").focus(); return toast("Enter the style number.", true); }
   const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(style, color, size));
   if (!it && !name) { $("pcProdName").focus(); return toast("Enter the product name.", true); }
   if (isNaN(n) || n < 0 || n > 999999) { $("pcCount").focus(); return toast("Enter how many to add.", true); }
   const line = P.count.lines.find((l) => progKey(l.style_no, l.color, l.size) === progKey(style, color, size));
-  if (line) { line.qty += n; toast(`${progLabel(line)} was already on the list: now ${line.qty}`); }
+  if (line) { line.qty = (line.qty || 0) + n; toast(`${progLabel(line)} was already on the list: now ${line.qty}`); }
   else P.count.lines.unshift(it
     ? { item_id: it.id, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "", qty: n }
     : { item_id: null, style_no: style, name, color, size, qty: n });
@@ -3008,22 +3104,49 @@ $("pcAddBtn").addEventListener("click", addCountLine);
 $("pcForm").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); addCountLine(); } });
 $("pcTable").addEventListener("input", (e) => {
   const inp = e.target.closest("[data-ci]"); if (!inp) return;
-  const v = parseInt(inp.value); P.count.lines[+inp.dataset.ci].qty = isNaN(v) || v < 0 ? 0 : v;
+  const l = P.count.lines[+inp.dataset.ci], v = parseInt(inp.value);
+  l.qty = isNaN(v) || v < 0 ? (l.shipped != null ? null : 0) : v;   // a slip's line stays unanswered until a number is typed
   saveCountDraft(); renderCountTotal();
 });
 function clearCount() { P.count = { requestId: null, lines: [] }; saveCountDraft(); renderCount(); }
+// Fix what a line is: its style number, name, colour or size. Used for typed lines and for lines read from paper.
+function openProgLineEdit(l, done) {
+  openModal(`<h2>Edit line</h2>${l.description ? `<p class="hint">On the paper: ${esc(l.description)}</p>` : ""}
+    <div class="row">
+      <div class="field narrow"><label for="plStyle">Style number</label><input id="plStyle" value="${esc(l.style_no || "")}" list="pcStyles" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+      <div class="field"><label for="plName">Product name</label><input id="plName" value="${esc(l.name || "")}" autocomplete="off"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="plColor">Colour</label><input id="plColor" value="${esc(l.color || "")}" list="pcColors" autocomplete="off"></div>
+      <div class="field narrow"><label for="plSize">Size</label><input id="plSize" value="${esc(l.size || "")}" list="pcSizes" autocomplete="off" autocapitalize="characters"></div>
+    </div>
+    <p class="hint">A style number, colour and size already in Employee Apparel is that item, and keeps its name. Anything else becomes a new item when you save.</p>
+    <div class="btn-row"><button class="btn primary" id="plSave">Done</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
+  $("plSave").addEventListener("click", () => {
+    const next = { style_no: $("plStyle").value.trim().toUpperCase(), name: $("plName").value.trim(), color: $("plColor").value.trim(), size: tidySize($("plSize").value) };
+    if (!next.style_no) { $("plStyle").focus(); return toast("Enter the style number.", true); }
+    const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(next.style_no, next.color, next.size));
+    if (!it && !next.name) { $("plName").focus(); return toast("Enter the product name.", true); }
+    Object.assign(l, next, { check: false }); tieProgLine(l);
+    closeModal(); done();
+  });
+}
 $("pcTable").addEventListener("click", (e) => {
+  const ed = e.target.closest("[data-cedit]");
+  if (ed) return openProgLineEdit(P.count.lines[+ed.dataset.cedit], () => { mergeCountLines(); saveCountDraft(); renderCount(); });
   const d = e.target.closest("[data-cdel]"); if (!d) return;
   P.count.lines.splice(+d.dataset.cdel, 1);
   if (!P.count.lines.length) return clearCount();
   saveCountDraft(); renderCount();
 });
-$("pcClearBtn").addEventListener("click", () => {
+$("pcClearBtn").addEventListener("click", async () => {
+  if (slipOpen()) { await discardProgRead("Discard this packing slip?"); return; }
   if (P.count.lines.length && !confirm("Clear these lines? They haven't been added to stock.")) return;
   clearCount(); ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount"].forEach((id) => { $(id).value = ""; }); pcAutoName = ""; $("pcStyle").focus();
 });
 $("pcSaveBtn").addEventListener("click", async () => {
   if (P.saving || !P.count.lines.length) return;
+  if (slipOpen()) return saveProgSlip();
   P.saving = true; renderCountTotal();   // a second tap can't add it twice
   const sent = P.count.lines.reduce((a, l) => a + l.qty, 0);
   const lines = P.count.lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size, qty: l.qty }));
@@ -3038,6 +3161,248 @@ $("pcSaveBtn").addEventListener("click", async () => {
   else toast(`Added ${pieces(data.pieces)}${data.items_created ? `, ${data.items_created} new item${data.items_created === 1 ? "" : "s"}` : ""}`);
   await loadProgram(); window.scrollTo(0, 0);
 });
+// A packing slip under review: its lines are the list above, and saving marks the slip received. The database refuses
+// the same slip twice, and the same save sent twice (the slip's request id) is one save.
+async function saveProgSlip(allowRepeat = false) {
+  const r = P.read, lines = P.count.lines;
+  if (P.saving || !slipOpen() || !lines.length || lines.some((l) => l.qty == null || lineNeeds(l))) return;
+  P.saving = true; renderCountTotal();
+  const rows = lines.map((l) => ({ ...(l.item_id ? { item_id: l.item_id } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size }), qty: l.qty, shipped: l.shipped ?? l.qty }));
+  const header = { vendor: r.header.vendor.trim(), order_no: r.header.order_no.trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(r.header.date) ? r.header.date : "", allow_repeat_order: allowRepeat };
+  let data, error;
+  try { ({ data, error } = await sb.rpc("program_receive_slip", { p_request_id: r.requestId, p_document_id: r.doc.id, p_header: header, p_lines: rows, p_test: S.testMode })); } catch (e) { error = e; }
+  P.saving = false;
+  if (error) {
+    renderCountTotal();
+    if (error.hint === "repeat_order" && !allowRepeat) { if (confirm(`${error.message} Receive it again? Only say yes for a real second box of the same order.`)) return saveProgSlip(true); return; }
+    if (error.hint === "already_used") { toast(error.message, true); P.read = null; clearCount(); renderProgRead(); return loadProgram(); }
+    return progFail(error, "Couldn't receive the packing slip");
+  }
+  P.read = null; clearCount(); renderProgRead();
+  toast(data.already_saved ? `This packing slip had already been received (${pieces(data.pieces)}), so nothing was added a second time.`
+    : `Received ${pieces(data.pieces)} into stock${data.items_created ? `, ${plural(data.items_created, "new item")}` : ""}`);
+  await loadProgram(); window.scrollTo(0, 0);
+}
+
+/* ---------- Add items: read a packing slip or invoice ----------
+   The file goes to the same private bucket as high-vis paperwork, under program/, with its row in
+   apparel.program_documents (never apparel.invoices). The program-extract function reads it. A packing slip's lines
+   become the Add items list, where each line asks how many go into stock; an invoice gets its own review and sets Cost. */
+const PROGRAM_EXTRACT_URL = `${SUPABASE_URL}/functions/v1/program-extract`;
+const PROG_DOC_WORDS = { packing_slip: "packing slip", invoice: "invoice" };
+const prType = () => document.querySelector('input[name="prType"]:checked')?.value || "packing_slip";
+const prCents = (n) => (n == null || n === "" || isNaN(Number(n)) ? "" : Number(n).toFixed(2));
+function prStatus(msg) { const el = $("prStatus"); el.style.display = msg ? "" : "none"; el.textContent = msg || ""; }
+function prLock(on) { P.reading = on; [$("prReadBtn"), $("prCameraBtn")].forEach((b) => (b.disabled = on)); }
+
+async function createProgDoc(file, type) {
+  const id = newRequestId(), safeName = (file.name || "document").replace(/[^\w.\-]+/g, "_").slice(-80), file_path = `program/${id}/${safeName}`;
+  const up = await sb.storage.from(INVOICE_BUCKET).upload(file_path, file, { contentType: file.type || undefined, upsert: false });
+  if (up.error) { fail(up.error, "Couldn't upload the file"); return null; }
+  const row = { id, doc_type: type, file_path, file_name: file.name || safeName, content_type: file.type || null, size_bytes: file.size, is_test: S.testMode };
+  const { data, error } = await sb.from("program_documents").insert(row).select("*").single();
+  if (error) { await sb.storage.from(INVOICE_BUCKET).remove([file_path]); progFail(error, "Couldn't save the document"); return null; }
+  P.docs.unshift(data); renderProgDocs();
+  return data;
+}
+// Deletes a document and its file. The database takes back whatever the document did (nothing, for one never used).
+async function deleteProgDoc(doc) {
+  const { data, error } = await sb.rpc("program_delete_document", { p_document_id: doc.id });
+  if (error) { progFail(error, "Couldn't delete it"); return false; }
+  const rm = await sb.storage.from(INVOICE_BUCKET).remove([data.file_path]);
+  if (rm.error) console.warn("Document row deleted but the file was not removed", rm.error);
+  P.docs = P.docs.filter((x) => x.id !== doc.id); renderProgDocs();
+  return true;
+}
+// Gives up the document under review. Nothing was recorded from it, so its file is deleted too.
+async function discardProgRead(question) {
+  const r = P.read; if (!r) return true;
+  if (!confirm(`${question} The file you uploaded is deleted. Nothing was recorded from it.`)) return false;
+  const slip = r.state === "open" && r.type === "packing_slip";
+  P.read = null; if (slip) clearCount(); else saveCountDraft();
+  renderProgRead();
+  if (await deleteProgDoc(r.doc)) toast("Uploaded file deleted");
+  return true;
+}
+async function startProgRead(file) {
+  if (P.reading || P.saving) return;
+  const type = prType();
+  if (type === "packing_slip" && P.count.lines.length && !slipOpen()) return toast("Add the lines already listed to stock, or clear them with Start over, then read the packing slip.", true);
+  if (P.read && !(await discardProgRead("Discard the one that's open and read this one instead?"))) return;
+  prLock(true);
+  try {
+    prStatus("Getting it ready…");
+    const crop = await cropToPage(file), choice = crop ? await offerCrop(file, crop) : null;
+    if (choice === "cancel") return;
+    file = choice || await shrinkPhoto(file);
+    prStatus("Uploading…");
+    const doc = await createProgDoc(file, type);
+    if (doc) { $("prFile").value = ""; await readProgDoc(doc); }
+  } finally { prStatus(""); prLock(false); }
+}
+$("prReadBtn").addEventListener("click", () => {
+  const file = $("prFile").files[0]; if (!file) return toast("Choose the scan, photo or PDF first.", true);
+  startProgRead(file);
+});
+$("prCameraBtn").addEventListener("click", () => $("prCamera").click());
+$("prCamera").addEventListener("change", (e) => { const file = e.target.files[0]; e.target.value = ""; if (file) startProgRead(file); });
+
+async function readProgDoc(doc) {
+  const own = !P.reading; if (own) prLock(true);
+  const mine = P.read = { doc, state: "reading" }; renderProgRead();
+  prStatus(`Reading the ${PROG_DOC_WORDS[doc.doc_type]}… this usually takes 20–60 seconds.`);
+  let res, failed = null;
+  try { res = await callFunction(PROGRAM_EXTRACT_URL, { document_id: doc.id, include_test: S.testMode }, "program-extract"); } catch (e) { failed = e.message; }
+  prStatus(""); if (own) prLock(false);
+  if (!!doc.is_test !== S.testMode || P.read !== mine) return;   // test mode was switched, or it was given up, while it read; the file stays under Paperwork
+  if (failed != null) { P.read = { doc, state: "failed", error: failed }; return renderProgRead(); }
+  openProgRead(doc, res, doc.doc_type);
+}
+// Builds the review from what the function read. type can differ from how the file was saved, when the paper turned out to be the other kind.
+function openProgRead(doc, res, type) {
+  const h = res.header || {}, c = res.charges || { decoration: [], setup: [], decoration_total: 0, setup_total: 0, units: 0, grouped: false, unassigned: 0 };
+  const count = (l) => Math.max(0, Math.round(Number(l.qty) || 0));
+  const ident = (l) => {
+    const it = l.item_id && progItem(l.item_id), base = { description: l.description || "", note: l.note || "", check: l.confidence === "low" || l.confidence === "none" };
+    return it ? { ...base, item_id: it.id, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "" }
+      : tieProgLine({ ...base, item_id: null, style_no: String(l.style_no || "").trim().toUpperCase(), name: String(l.name || l.description || "").trim(), color: String(l.color || "").trim(), size: tidySize(l.size) });
+  };
+  P.read = { doc, state: "open", type, raw: res, detected: h.document_type || null, requestId: newRequestId(), decoOn: true, charges: c, notes: res.notes || "", lines: null,
+    other: Math.round((res.other_charges || []).reduce((a, x) => a + (Number(x.amount) || 0), 0) * 100) / 100,
+    header: { vendor: h.vendor || "", invoice_no: h.invoice_no || "", order_no: h.order_no || "", date: /^\d{4}-\d{2}-\d{2}$/.test(h.date || "") ? h.date : "", total: prCents(h.total), setup_fees: c.setup_total ? prCents(c.setup_total) : "" } };
+  if (type === "packing_slip") {
+    // Every line starts unanswered: how many go into stock is for the person to say, since the slip covers employees' orders too.
+    P.count = { requestId: null, lines: (res.lines || []).map((l) => ({ ...ident(l), qty: null, shipped: count(l) })) };
+    mergeCountLines();
+  } else {
+    P.read.lines = (res.lines || []).map((l) => ({ ...ident(l), qty: count(l), base: l.base_unit_cost, share: Number(l.decoration_per_unit) || 0, landed: l.unit_cost, new_cost: prCents(l.unit_cost), typed: false, skip: false }));
+  }
+  const radio = document.querySelector(`input[name="prType"][value="${type}"]`); if (radio) radio.checked = true;
+  saveCountDraft(); renderProgRead(); renderCount();
+}
+function renderProgRead() {
+  const el = $("prReview"), r = P.read;
+  el.style.display = r && r.state !== "reading" ? "" : "none";
+  if (!r || r.state === "reading") { el.innerHTML = ""; return; }
+  const word = PROG_DOC_WORDS[r.type || r.doc.doc_type];
+  if (r.state === "failed") {
+    el.innerHTML = `<p class="hint">Couldn't read the ${word}: ${esc(r.error)}<br>Nothing was recorded. Try again, or delete the file you uploaded.</p>
+      <div class="btn-row"><button class="btn" id="prRetry">Try again</button><button class="btn" id="prDelete">Delete the file</button></div>`;
+    return;
+  }
+  const other = r.type === "invoice" ? "packing_slip" : "invoice", a = (t) => (t === "invoice" ? "an invoice" : "a packing slip");
+  const wrong = r.detected === other ? `<div class="callout">This looks like ${a(other)}, not ${a(r.type)}. <button class="btn small" id="prSwitch">Treat it as ${a(other)}</button></div>` : "";
+  el.innerHTML = wrong + (r.type === "invoice" ? progInvoiceHtml(r) : progSlipHtml(r));
+  if (r.type === "invoice") $("prCheck").textContent = progInvoiceCheck(r);
+}
+const prField = (key, label, value, extra = "", cls = "field") => `<div class="${cls}"><label for="pr_${key}">${label}</label><input id="pr_${key}" data-rh="${key}" value="${esc(value)}" autocomplete="off" ${extra}></div>`;
+function progSlipHtml(r) {
+  const h = r.header;
+  return `<p><strong>Packing slip read.</strong> Its lines are in the list under <em>What to add</em>.</p>
+    <div class="row">${prField("vendor", "Vendor", h.vendor)}${prField("order_no", "Order number", h.order_no, "", "field narrow")}${prField("date", "Date", h.date, 'type="date"', "field narrow")}</div>
+    ${r.notes ? `<p class="hint">${esc(r.notes)}</p>` : ""}
+    <p class="hint">A slip lists everything that shipped, employees' own orders and the extras together. For each line, enter how many go into stock: 0 when all of them were someone's order. A line with 0 still adds its item to Employee Apparel, with nothing on hand.</p>
+    <div class="btn-row"><button class="btn small" id="prAll">All of it into stock</button><button class="btn small" id="prNone">None of it</button><button class="btn small" id="prDiscard">Discard this slip</button></div>`;
+}
+const progInvoiceLive = (r) => r.lines.filter((l) => !l.skip);
+const progInvoiceItems = (r) => new Set(progInvoiceLive(r).map((l) => l.item_id || progKey(l.style_no, l.color, l.size))).size;
+function progInvoiceHtml(r) {
+  const h = r.header, c = r.charges, n = progInvoiceItems(r);
+  const rows = r.lines.map((l, k) => {
+    const it = l.item_id && progItem(l.item_id), need = lineNeeds(l);
+    return `<tr class="${l.skip ? "skipped" : ""}"><td>${esc(l.style_no)}</td>
+      <td>${esc(progLabel(l))}${need ? ` <span class="pill low">${need}</span>` : it ? "" : ' <span class="pill ok">New item</span>'}${l.check ? ' <span class="pill low">Check</span>' : ""}${l.description ? `<div class="was">${esc(l.description)}</div>` : ""}${l.note ? `<div class="was">${esc(l.note)}</div>` : ""}</td>
+      <td class="num">${l.qty}</td><td class="num">${l.base == null ? "" : money(l.base)}</td><td class="num">${l.share ? money3(l.share) : ""}</td>
+      <td class="num"><input type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.new_cost)}" data-rcost="${k}" aria-label="New cost for ${esc(progLabel(l))}" ${l.skip ? "disabled" : ""}></td>
+      <td class="num">${it ? priceCell(it.unit_cost) : ""}</td>
+      <td class="actions"><label style="display:inline-flex;gap:6px;align-items:center;margin-right:8px"><input type="checkbox" data-rskip="${k}" ${l.skip ? "checked" : ""} style="width:18px;height:18px">Skip</label><button class="btn small" data-redit="${k}">Edit</button></td></tr>`;
+  }).join("");
+  return `<p><strong>Invoice read.</strong> It sets each item's <strong>Cost</strong>, which is what a department is charged. Employee prices don't change, and no stock is added.</p>
+    <div class="row">${prField("vendor", "Vendor", h.vendor)}${prField("invoice_no", "Invoice number", h.invoice_no, "", "field narrow")}${prField("date", "Date", h.date, 'type="date"', "field narrow")}
+      ${prField("total", "Invoice total", h.total, 'type="number" min="0" step="0.01" inputmode="decimal"', "field narrow")}${prField("setup_fees", "Set-up fees", h.setup_fees, 'type="number" min="0" step="0.01" inputmode="decimal"', "field narrow")}</div>
+    ${c.decoration_total ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="prDeco" ${r.decoOn ? "checked" : ""} style="width:18px;height:18px">Add the logo charges (${money(c.decoration_total)}) to cost, spread ${c.grouped ? "over each order's own pieces" : "equally over every piece"}</label>` : ""}
+    ${r.notes ? `<p class="hint">${esc(r.notes)}</p>` : ""}
+    <div class="table-wrap"><table class="prog-lines"><thead><tr><th>Style</th><th>Item</th><th class="num">Qty</th><th class="num">Garment</th><th class="num">Logo share</th><th class="num">New cost</th><th class="num">Cost now</th><th></th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="8" class="empty">No garment lines were found on it.</td></tr>`}</tbody></table></div>
+    <p class="hint" id="prCheck"></p>
+    <p class="hint">Set-up fees are never part of an item's cost. They are kept on the invoice.</p>
+    <div class="btn-row"><button class="btn primary" id="prApply">${n ? `Set the cost of ${plural(n, "item")}` : "Save invoice"}</button><button class="btn" id="prDiscard">Discard this invoice</button></div>`;
+}
+// Do the lines and charges add up to the total printed on the invoice?
+function progInvoiceCheck(r) {
+  const h = r.header, garments = r.lines.reduce((a, l) => a + l.qty * (Number(l.base) || 0), 0), logos = Number(r.charges.decoration_total) || 0, setup = Number(h.setup_fees) || 0;
+  const sum = garments + logos + setup + r.other, total = Number(h.total);
+  return `Garments ${money(garments)} + logos ${money(logos)} + set-up ${money(setup)}${r.other ? ` + freight, tax and other ${money(r.other)}` : ""} = ${money(sum)}.`
+    + (h.total === "" || isNaN(total) ? "" : Math.abs(sum - total) < 0.005 ? " That matches the invoice total." : ` The invoice total is ${money(total)}, ${money(Math.abs(sum - total))} ${sum > total ? "less" : "more"}: check the lines.`);
+}
+$("prReview").addEventListener("input", (e) => {
+  const r = P.read; if (!r || r.state !== "open") return;
+  const hd = e.target.closest("[data-rh]"), cost = e.target.closest("[data-rcost]");
+  if (hd) r.header[hd.dataset.rh] = hd.value.trim();
+  if (cost) { const l = r.lines[+cost.dataset.rcost]; l.new_cost = cost.value.trim(); l.typed = true; }
+  if (!hd && !cost) return;
+  if (r.type === "invoice") $("prCheck").textContent = progInvoiceCheck(r);
+  saveCountDraft();
+});
+$("prReview").addEventListener("change", (e) => {
+  const r = P.read; if (!r || r.state !== "open" || r.type !== "invoice") return;
+  const skip = e.target.closest("[data-rskip]");
+  if (skip) r.lines[+skip.dataset.rskip].skip = skip.checked;
+  // With the box unticked, cost is the garment price alone. A cost typed by hand stays.
+  if (e.target.id === "prDeco") { r.decoOn = e.target.checked; r.lines.forEach((l) => { if (!l.typed) l.new_cost = prCents(r.decoOn ? l.landed : l.base); }); }
+  if (skip || e.target.id === "prDeco") { saveCountDraft(); renderProgRead(); }
+});
+$("prReview").addEventListener("click", async (e) => {
+  const r = P.read; if (!r) return;
+  const id = e.target.closest("button")?.id, ed = e.target.closest("[data-redit]");
+  if (id === "prRetry") return readProgDoc(r.doc);
+  if (id === "prDelete") { P.read = null; renderProgRead(); if (await deleteProgDoc(r.doc)) toast("Uploaded file deleted"); return; }
+  if (r.state !== "open") return;
+  if (ed) return openProgLineEdit(r.lines[+ed.dataset.redit], () => { saveCountDraft(); renderProgRead(); });
+  if (id === "prDiscard") return discardProgRead(`Discard this ${PROG_DOC_WORDS[r.type]}?`);
+  if (id === "prAll" || id === "prNone") { P.count.lines.forEach((l) => { if (l.shipped != null) l.qty = id === "prAll" ? l.shipped : 0; }); saveCountDraft(); return renderCount(); }
+  if (id === "prSwitch") {
+    if (r.type === "invoice" && P.count.lines.length) return toast("Add the lines already listed to stock, or clear them with Start over, first.", true);
+    if (r.type === "packing_slip") P.count = { requestId: null, lines: [] };
+    return openProgRead(r.doc, r.raw, r.type === "invoice" ? "packing_slip" : "invoice");
+  }
+  if (id === "prApply") return saveProgInvoice();
+});
+// An invoice: one cost per item (an item billed on more than one line gets the quantity-weighted average). The database
+// leaves alone a cost set by another invoice with a later date, and says which.
+async function saveProgInvoice() {
+  const r = P.read; if (P.saving || !r || r.state !== "open" || r.type !== "invoice") return;
+  const live = progInvoiceLive(r), h = r.header, num = (v) => (v === "" ? null : Number(v));
+  if (live.some(lineNeeds)) return toast("Some lines need a style number and name. Use Edit on them, or tick Skip.", true);
+  if (live.some((l) => l.new_cost === "" || isNaN(Number(l.new_cost)) || Number(l.new_cost) < 0)) return toast("Enter a cost for every line, or tick Skip.", true);
+  if ([h.total, h.setup_fees].some((v) => v !== "" && (isNaN(Number(v)) || Number(v) < 0))) return toast("The invoice total and set-up fees must be numbers.", true);
+  const groups = new Map();
+  live.forEach((l) => {
+    const k = l.item_id || progKey(l.style_no, l.color, l.size), g = groups.get(k) || { l, w: 0, sum: 0, qty: 0 }, w = l.qty > 0 ? l.qty : 1;
+    g.w += w; g.sum += w * Number(l.new_cost); g.qty += l.qty; groups.set(k, g);
+  });
+  const rows = [...groups.values()].map((g) => ({ ...(g.l.item_id ? { item_id: g.l.item_id } : { style_no: g.l.style_no, name: g.l.name, color: g.l.color, size: g.l.size }),
+    new_cost: (Math.round((g.sum / g.w) * 100 + Number.EPSILON) / 100).toFixed(2), qty: g.qty }));
+  const header = { vendor: h.vendor.trim(), invoice_no: h.invoice_no.trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(h.date) ? h.date : "", total: num(h.total), setup_fees: num(h.setup_fees), other_charges: r.other || null };
+  const btn = $("prApply"); P.saving = true; if (btn) btn.disabled = true;
+  let data, error;
+  try { ({ data, error } = await sb.rpc("program_apply_invoice", { p_request_id: r.requestId, p_document_id: r.doc.id, p_header: header, p_lines: rows, p_test: S.testMode })); } catch (e) { error = e; }
+  P.saving = false;
+  if (error) {
+    if (btn) btn.disabled = false;
+    if (error.hint === "repeat_invoice") return toast(error.message, true);
+    if (error.hint === "already_used") { toast(error.message, true); P.read = null; saveCountDraft(); renderProgRead(); return loadProgram(); }
+    return progFail(error, "Couldn't save the invoice");
+  }
+  const kept = (data.kept || []).map((k) => groups.get(k.item_id)?.l).filter(Boolean).map(progLabel);
+  P.read = null; saveCountDraft(); renderProgRead();
+  await loadProgram(); window.scrollTo(0, 0);
+  openModal(`<div class="co-done"><strong>✓ Invoice saved</strong><div class="sub">${esc([header.vendor, header.invoice_no].filter(Boolean).join(" · "))}</div></div>
+    <p>${data.already_saved ? "This invoice had already been saved, so nothing changed a second time." : `Cost set on ${plural(data.costs_set, "item")}${data.items_created ? `. ${plural(data.items_created, "new item")} added, with nothing on hand` : ""}.`}</p>
+    ${(data.kept || []).length ? `<p class="hint">${plural(data.kept.length, "item keeps", "items keep")} the cost from an invoice with a later date${kept.length ? `: ${esc(kept.join(", "))}` : ""}.</p>` : ""}
+    <p class="hint">Employee prices were not changed. Set them with Edit on the Inventory list.</p>
+    <div class="btn-row"><button class="btn primary block" onclick="closeModal()">Done</button></div>`);
+}
 
 /* ---------- Give out ---------- */
 const giveCharge = () => document.querySelector('input[name="pgCharge"]:checked')?.value || "employee";
@@ -3222,15 +3587,75 @@ $("phCsvBtn").addEventListener("click", () => {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${P.history.test ? "TEST-" : ""}employee-apparel-give-outs-${P.history.from}-to-${P.history.to}.csv`; a.click(); URL.revokeObjectURL(a.href);
 });
 
+/* ---------- Paperwork: the packing slips and invoices read here ---------- */
+function progDocDid(d) {
+  if (!d.processed_at) return `<span class="sub">Not used yet</span>`;
+  if (d.doc_type === "packing_slip") return `Received ${pieces(P.docPieces[d.id] || 0)}`;
+  return `Cost set on ${plural(P.docCosts[d.id] || 0, "item")}${Number(d.setup_fees) ? `, set-up ${money(d.setup_fees)}` : ""}`;
+}
+function renderProgDocs() {
+  $("pdTable").querySelector("tbody").innerHTML = P.docs.length ? P.docs.map((d) => `<tr><td>${esc(shortDay(d.created_at))}</td><td>${d.doc_type === "invoice" ? "Invoice" : "Packing slip"}</td>
+      <td>${esc(d.vendor || "")}</td><td>${esc((d.doc_type === "invoice" ? d.invoice_no : d.order_no) || "")}</td><td>${d.doc_date ? esc(shortDay(d.doc_date + "T12:00:00")) : ""}</td>
+      <td>${progDocDid(d)}</td><td>${esc(userName(d.uploaded_by))}</td>
+      <td class="actions"><button class="btn small" data-dopen="${d.id}">Open</button>${d.processed_at ? "" : `<button class="btn small" data-dread="${d.id}">Read</button>`}<button class="btn small" data-ddel="${d.id}">Delete</button></td></tr>`).join("")
+    : `<tr><td colspan="8" class="empty">No ${S.testMode ? "test " : ""}packing slips or invoices read yet. Read one under Add items.</td></tr>`;
+}
+async function openProgDoc(id) {
+  const d = P.docs.find((x) => x.id === id); if (!d) return;
+  const [{ data, error }, costs] = await Promise.all([
+    sb.storage.from(INVOICE_BUCKET).createSignedUrl(d.file_path, 600),
+    d.doc_type === "invoice" && d.processed_at ? sb.from("program_cost_updates").select("item_id, old_cost, new_cost").eq("document_id", d.id).order("id") : Promise.resolve({ data: [] })
+  ]);
+  if (error) return fail(error, "Couldn't open the file");
+  const costList = (costs.data || []).length ? `<p class="hint"><strong>Costs set from this invoice</strong><br>${costs.data.map((c) => `${esc(progItem(c.item_id) ? progLabel(progItem(c.item_id)) : "An item")}: ${c.old_cost == null ? "not set" : money(c.old_cost)} to ${money(c.new_cost)}`).join("<br>")}</p>` : "";
+  const figures = d.doc_type === "invoice" && d.processed_at ? `<p class="hint">${[d.total != null ? `Total ${money(d.total)}` : "", Number(d.setup_fees) ? `set-up fees ${money(d.setup_fees)}` : "", Number(d.other_charges) ? `freight, tax and other ${money(d.other_charges)}` : ""].filter(Boolean).join(", ")}</p>` : "";
+  // A link in a modal works on every browser (iOS Safari blocks window.open after an await).
+  openModal(`<h2>${d.doc_type === "invoice" ? "Invoice" : "Packing slip"}${d.vendor ? ` from ${esc(d.vendor)}` : ""}</h2><p class="hint">${esc(d.file_name || "")}${d.size_bytes ? " · " + (d.size_bytes / 1048576).toFixed(1) + " MB" : ""} · ${progDocDid(d)}</p>${figures}${costList}
+    <div class="btn-row"><a class="btn primary" href="${data.signedUrl}" target="_blank" rel="noopener" onclick="closeModal()">Open file</a><button class="btn" onclick="closeModal()">Close</button></div>`);
+}
+// The database says first what deleting would undo, and refuses when stock the slip added has already gone out.
+async function askDeleteProgDoc(id, btn) {
+  const d = P.docs.find((x) => x.id === id); if (!d || btn.disabled) return;
+  if (P.read && P.read.doc.id === id) return toast("This one is open under Add items. Discard it there.", true);
+  btn.disabled = true;
+  const pre = await sb.rpc("program_delete_document", { p_document_id: id, p_preview: true });
+  btn.disabled = false;
+  if (pre.error) return progFail(pre.error, "Couldn't check what deleting it would undo");
+  const v = pre.data, word = d.doc_type === "invoice" ? "invoice" : "packing slip";
+  if (v.short.length) return toast(`Can't delete this packing slip: some of what it added has already gone out. ${v.short.map((x) => `${progItem(x.item_id) ? progLabel(progItem(x.item_id)) : "An item"} has ${Math.max(0, x.on_hand)} on hand, and it would take back ${x.qty}`).join("; ")}. Fix the counts with Adjust instead.`, true);
+  const what = !v.processed ? "Nothing was recorded from it."
+    : d.doc_type === "packing_slip" ? `The ${pieces(v.pieces)} it added ${v.pieces === 1 ? "comes" : "come"} back out of stock.`
+    : `${v.costs_put_back ? `${plural(v.costs_put_back, "cost goes", "costs go")} back to what ${v.costs_put_back === 1 ? "it was" : "they were"} before.` : "No costs change."}${v.costs_left ? ` ${plural(v.costs_left, "cost")} changed since ${v.costs_left === 1 ? "stays as it is" : "stay as they are"}.` : ""}`;
+  if (!confirm(`Delete this ${word} and its file? ${what}`)) return;
+  btn.disabled = true;
+  if (await deleteProgDoc(d)) toast(`${word[0].toUpperCase() + word.slice(1)} deleted`);
+  await loadProgram();
+}
+$("pdTable").addEventListener("click", async (e) => {
+  const o = e.target.closest("[data-dopen]"); if (o) return openProgDoc(o.dataset.dopen);
+  const x = e.target.closest("[data-ddel]"); if (x) return askDeleteProgDoc(x.dataset.ddel, x);
+  const rd = e.target.closest("[data-dread]"); if (!rd) return;
+  const d = P.docs.find((v) => v.id === rd.dataset.dread); if (!d || P.reading || P.saving) return;
+  if (P.read && P.read.doc.id === d.id) return showProgSub("count");
+  if (d.doc_type === "packing_slip" && P.count.lines.length && !slipOpen()) return toast("Add the lines already listed under Add items to stock, or clear them, then read the packing slip.", true);
+  if (P.read && !(await discardProgRead("Discard the one that's open and read this one instead?"))) return;
+  showProgSub("count"); window.scrollTo(0, 0);
+  readProgDoc(d);
+});
+
 /* ---------- Test data ---------- */
 $("progClearTestBtn").addEventListener("click", async () => {
   if (!S.testMode) return;
-  if (!P.items.length) return toast("There's no Employee Apparel test data to clear.");
-  if (!confirm(`Delete every test item (${P.items.length}) and test give-out in Employee Apparel? Real stock isn't touched.`)) return;
+  if (P.reading || P.saving) return;
+  if (!P.items.length && !P.docs.length) return toast("There's no Employee Apparel test data to clear.");
+  if (!confirm(`Delete every test item (${P.items.length}), test give-out and test packing slip or invoice (${P.docs.length}) in Employee Apparel? Real stock isn't touched.`)) return;
   const btn = $("progClearTestBtn"); btn.disabled = true;
-  const { error } = await sb.rpc("program_clear_test");
+  const { data, error } = await sb.rpc("program_clear_test");
   btn.disabled = false;
   if (error) return progFail(error, "Couldn't clear the test data");
+  // The test documents' rows are gone; their files go too.
+  const paths = (data && data.file_paths) || [];
+  if (paths.length) { const rm = await sb.storage.from(INVOICE_BUCKET).remove(paths); if (rm.error) console.warn("Test documents cleared but their files were not removed", rm.error); }
   resetProgram(); toast("Employee Apparel test data cleared");
   await loadProgram();
 });
