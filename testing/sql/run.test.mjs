@@ -915,7 +915,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when these files are run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210180000_employee_apparel_no_boxes", "20261214120000_employee_apparel_paperwork", "20261214200000_employee_apparel_coding_reports"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210180000_employee_apparel_no_boxes", "20261214120000_employee_apparel_paperwork", "20261214200000_employee_apparel_coding_reports", "20261214230000_employee_apparel_program_year"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -1424,6 +1424,69 @@ test("Employee Apparel coding report: test and real give-outs never share a repo
   assert.deepEqual({ give_outs: cleared.give_outs, items: cleared.items, documents: cleared.documents }, { give_outs: 1, items: 1, documents: 1 });
   assert.deepEqual(await s.q("select is_test from apparel.program_coding_reports"), [{ is_test: false }]);
   assert.deepEqual(await stock(), { M: 9 });
+});
+
+test("Employee Apparel program year: the same style, colour and size in two years are two items, each with its own count", async () => {
+  const { s, admin, add, polo, setCount } = await programSetup();
+  const byYear = async (size = "M") => Object.fromEntries((await s.q(`select coalesce(i.program_year::text, 'none') y, coalesce(sum(m.qty_change), 0)::int n
+    from apparel.program_items i left join apparel.program_moves m on m.item_id = i.id where not i.is_test and i.size = $1 group by 1`, [size])).map((r) => [r.y, r.n]));
+  const idOf = async (year, size = "M") => (await s.one("select id from apparel.program_items where not is_test and size = $1 and coalesce(program_year, 0) = $2", [size, year || 0])).id;
+
+  assert.equal((await add([polo("M", 3, { program_year: 2025 })])).items_created, 1);
+  assert.equal((await add([polo("M", 10, { program_year: 2027 })])).items_created, 1, "the same polo in a later year is a new item");
+  assert.equal((await add([polo("M", 1)])).items_created, 1, "and so is one with no year");
+  assert.deepEqual(await byYear(), { 2025: 3, 2027: 10, none: 1 });
+
+  // Adding again finds the item in its own year, however the year and the style are typed.
+  assert.equal((await add([{ ...polo("m", 2), style_no: " ZZ100 ", color: "navy", program_year: "2025" }, polo("M", 4, { program_year: null }), polo("M", 1, { program_year: "" })])).items_created, 0);
+  assert.deepEqual(await byYear(), { 2025: 5, 2027: 10, none: 6 });
+  // A line that names an item by its id is that item, whatever year the line carries.
+  await add([{ item_id: await idOf(2027), qty: 1, program_year: 2025 }]);
+  assert.deepEqual(await byYear(), { 2025: 5, 2027: 11, none: 6 });
+  // Each year's item has its own count to set.
+  await setCount(await idOf(2025), 2);
+  assert.deepEqual(await byYear(), { 2025: 2, 2027: 11, none: 6 });
+
+  // Only a real year, or none.
+  for (const bad of ["27", "next", 1999, 2101, "20 27"])
+    assert.match(await s.fails(() => add([polo("L", 1, { program_year: bad })])), /program year that is not a year/, `year ${bad}`);
+  assert.deepEqual(await byYear("L"), {}, "nothing was made");
+
+  // From the page: an item's year can change, but not onto an item that is already there.
+  const none = await idOf(null);
+  await s.as(admin, async () => {
+    assert.match(await s.fails(() => s.q("update apparel.program_items set program_year = 2025 where id = $1", [none])), /program_items_identity_key/);
+    await s.q("update apparel.program_items set program_year = 2026 where id = $1", [none]);
+  });
+  assert.deepEqual(await byYear(), { 2025: 2, 2026: 6, 2027: 11 });
+  // Test mode has its own: the same polo and year there is another item again.
+  assert.equal((await add([polo("M", 1, { program_year: 2027 })], { test: true })).items_created, 1);
+});
+
+test("Employee Apparel program year: a packing slip and an invoice work in the year their lines carry, and leave other years alone", async () => {
+  const { db, s, add, polo, doc, receive, invoice } = await programSetup();
+  const rows = async () => (await s.q(`select i.size, i.program_year y, coalesce(sum(m.qty_change), 0)::int n, i.unit_cost::float c
+    from apparel.program_items i left join apparel.program_moves m on m.item_id = i.id where not i.is_test group by i.id order by i.size, i.program_year`)).map((r) => [r.size, r.y, r.n, r.c]);
+  await add([polo("M", 3, { program_year: 2025, unit_cost: 14 })]);
+
+  // The 2027 order: M again, and L for the first time.
+  const slip = await receive(await doc("packing_slip"), [polo("M", 10, { program_year: 2027 }), polo("L", 4, { program_year: 2027 })]);
+  assert.deepEqual([slip.items_created, slip.pieces], [2, 14]);
+  assert.deepEqual(await rows(), [["L", 2027, 4, null], ["M", 2025, 3, 14], ["M", 2027, 10, null]]);
+
+  // Its invoice sets the cost of the 2027 items only. A line for a year that has no such item makes one, with nothing on hand.
+  const inv = await invoice(await doc("invoice"), [polo("M", 10, { program_year: 2027, new_cost: 16.5 }), polo("L", 4, { program_year: 2027, new_cost: 16.5 }), polo("M", 1, { program_year: 2026, new_cost: 15 })]);
+  assert.deepEqual([inv.costs_set, inv.items_created], [3, 1]);
+  assert.deepEqual(await rows(), [["L", 2027, 4, 16.5], ["M", 2025, 3, 14], ["M", 2026, 0, 15], ["M", 2027, 10, 16.5]]);
+
+  // The paperwork file holds the older line matching, which ignores the year: run again by mistake, a 2028 line lands on
+  // an older year's item. Running this file again after it puts the year back.
+  assert.equal(await rerun(db, "20261214120000_employee_apparel_paperwork"), null);
+  await receive(await doc("packing_slip"), [polo("L", 1, { program_year: 2028 })], { header: { order_no: "SO-2" } });
+  assert.deepEqual((await rows()).filter((r) => r[0] === "L"), [["L", 2027, 5, 16.5]], "the old function added it to 2027's");
+  assert.equal(await rerun(db, "20261214230000_employee_apparel_program_year"), null);
+  await receive(await doc("packing_slip"), [polo("L", 1, { program_year: 2028 })], { header: { order_no: "SO-3" } });
+  assert.deepEqual((await rows()).filter((r) => r[0] === "L"), [["L", 2027, 5, 16.5], ["L", 2028, 1, null]]);
 });
 
 test("Employee Apparel: taking the boxes out keeps every item's count, and the first file can't be run again by mistake", async () => {

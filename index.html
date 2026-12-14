@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261214163920">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261214174337">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -385,6 +385,9 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 /* Employee Apparel program */
 .prog-sub { display: none; }
 .prog-sub.active { display: block; }
+.prog-year { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+.prog-year label { font-weight: 600; margin: 0; }
+.prog-year select { width: auto; min-width: 150px; min-height: 40px; }
 .prog-lines td { vertical-align: middle; }
 .prog-lines input { min-height: 40px; padding: 4px 8px; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--field); }
 .prog-lines input[type=number] { width: 88px; text-align: right; }
@@ -596,6 +599,7 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         <button data-prog="history">Give-outs</button>
         <button data-prog="docs">Paperwork</button>
       </div>
+      <div class="prog-year" id="progYearBar" style="display:none"><label for="progYear">Show program year</label><select id="progYear"><option value="all">All years</option></select><span class="sub" id="progYearNote"></span></div>
 
       <div class="prog-sub active" id="prog-stock">
         <div class="stats" id="progStats"></div>
@@ -614,9 +618,15 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
       </div>
 
       <div class="prog-sub" id="prog-count">
+        <div class="panel quiet">
+          <div class="row">
+            <div class="field" style="flex:0 0 190px"><label for="pcYear">Add to program year</label><input id="pcYear" type="number" min="2000" max="2100" inputmode="numeric" placeholder="None"></div>
+            <p class="hint" style="flex:1 1 260px;margin:0;align-self:center">Everything added or read below goes into this program year. The same style, colour and size from another year is kept as its own item, with its own count and cost. Leave it blank only for leftovers whose year you don't know.</p>
+          </div>
+        </div>
         <div class="panel" id="prPanel">
           <h3>Read a packing slip or invoice</h3>
-          <p class="hint">When a program's order arrives. A <strong>packing slip</strong> lists what shipped, and you say how many of each line go into stock. An <strong>invoice</strong> sets what each item costs. Nothing is recorded until you have checked it and saved.</p>
+          <p class="hint">When a program's order arrives. A <strong>packing slip</strong> lists what shipped, and all of it goes into stock. An <strong>invoice</strong> sets what each item costs. Nothing is recorded until you have checked it and saved.</p>
           <div class="field"><label>This is</label>
             <div class="choice" id="prTypeChoice">
               <label><input type="radio" name="prType" value="packing_slip" checked>A packing slip: add stock</label>
@@ -2812,6 +2822,7 @@ const PROG_DRAFT_KEY = "apparel.progAdd";
 const PROG_SETUP_MSG = "Employee Apparel needs its database update: run supabase/migrations/20261210120000_employee_apparel_program.sql (only if it has never been run) and then 20261210180000_employee_apparel_no_boxes.sql in the SQL Editor (README, Employee Apparel Program).";
 const P = {
   items: [], stock: [], recent: [], history: null, loaded: false, saving: false,
+  year: "all", addYearSet: false,   // the program year shown ("all", "none" or a year), and whether Add items' year box has been set
   docs: [], docPieces: {}, docCosts: {}, docsReady: true,   // paperwork read here, and what each one did
   docReports: {}, reportsReady: true, coding: null,   // which invoices have a saved coding report, and the report on screen
   read: null, reading: false,   // the packing slip or invoice under review: { doc, state, type, header, requestId, lines (invoice) … }
@@ -2826,11 +2837,29 @@ const progMissing = (error) => !!error && ["PGRST205", "PGRST202", "PGRST204", "
 const progFail = (error, ctx) => (progMissing(error) ? toast(PROG_SETUP_MSG, true) : fail(error, ctx));
 const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID()
   : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
-// One item per style number, colour and size, whatever the capitals: the same rule as the database's.
+// One item per style number, colour, size and program year (the owner, 2026-12-14): the same garment in two years is two
+// items, each with its own count and cost, and one with no year is its own item too. progKey is the garment, whatever the
+// capitals, and progFind is the item for it in one year: the same rule as the database's.
 const progKey = (style, color, size) => [String(style || "").trim().toUpperCase(), String(color || "").trim().toLowerCase(), String(size || "").trim().toLowerCase()].join("|");
+const yearOf = (it) => (it.program_year == null ? null : Number(it.program_year));
+const progFind = (style, color, size, year) => P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(style, color, size) && yearOf(i) === year);
+const yearTag = (it) => (it && it.program_year ? ` · ${it.program_year}` : "");
+// The Show program year filter at the top of the tab: Inventory, the Give out picker and the Give-outs list show that year only.
+const PROG_YEAR_KEY = "apparel.progYear";
+function storedProgYear() { let v = null; try { v = localStorage.getItem(PROG_YEAR_KEY); } catch (_) {} return v === "none" ? "none" : /^\d{4}$/.test(v || "") ? Number(v) : "all"; }
+const progYears = () => [...new Set(P.items.map(yearOf).filter((y) => y != null))].sort((a, b) => b - a);
+const inProgYear = (it) => P.year === "all" || (P.year === "none" ? it.program_year == null : yearOf(it) === P.year);
+const yearItems = () => P.items.filter(inProgYear);
+// The year the lines being added belong to: the box at the top of Add items. Blank is no year.
+const YEAR_MSG = "Enter the program year as four digits, such as 2027, or leave it blank.";
+const addYearBad = () => { const t = $("pcYear").value.trim(); return t !== "" && !(/^\d{4}$/.test(t) && +t >= 2000 && +t <= 2100); };
+const addYear = () => ($("pcYear").value.trim() === "" || addYearBad() ? null : Number($("pcYear").value));
+const addYearWords = () => (addYearBad() ? "not a year yet" : addYear() ? String(addYear()) : "none");
 const progName = (it) => `${it.name}${it.color ? " – " + it.color : ""}`;
 const progLabel = (it) => `${progName(it)}${it.size ? " – " + it.size : ""}`;
-const byProgItem = (a, b) => a.name.localeCompare(b.name) || String(a.color || "").localeCompare(String(b.color || "")) || bySize(a, b) || a.style_no.localeCompare(b.style_no);
+const byProgItem = (a, b) => a.name.localeCompare(b.name) || String(a.color || "").localeCompare(String(b.color || "")) || bySize(a, b) || a.style_no.localeCompare(b.style_no) || (yearOf(a) || 0) - (yearOf(b) || 0);
+// Older program years first, so leftovers go out before newer stock. An item with no year counts as the oldest.
+const byOldest = (a, b) => (yearOf(a) || 0) - (yearOf(b) || 0) || byProgItem(a, b);
 const progItem = (id) => P.items.find((i) => i.id === id);
 const progOnHand = (itemId) => P.stock.reduce((a, s) => a + (s.item_id === itemId ? s.qty : 0), 0);
 const priceCell = (v) => (v == null ? `<span class="sub">Not set</span>` : money(v));
@@ -2842,10 +2871,10 @@ const progBusy = () => P.count.lines.length > 0 || P.give.lines.length > 0 || !!
 function resetProgram() {
   // A document under review is let go, not deleted: its file stays under Paperwork, where it can be read again.
   Object.assign(P, { items: [], stock: [], recent: [], history: null, loaded: false, saving: false,
-    docs: [], docPieces: {}, docCosts: {}, docsReady: true, read: null, docReports: {}, reportsReady: true, coding: null,
+    docs: [], docPieces: {}, docCosts: {}, docsReady: true, read: null, docReports: {}, reportsReady: true, coding: null, addYearSet: false,
     count: { requestId: null, lines: [] }, give: { requestId: null, lines: [], chargeDeptPicked: false } });
   try { sessionStorage.removeItem(PROG_DRAFT_KEY); } catch (_) {}
-  ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
+  ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pcYear", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
   $("pgList").style.display = "none"; $("prFile").value = "";
   document.querySelector('input[name="pgCharge"][value="department"]').checked = true;
   document.querySelector('input[name="prType"][value="packing_slip"]').checked = true;
@@ -2876,6 +2905,9 @@ async function loadProgram() {
   if (missing) $("progSetup").textContent = PROG_SETUP_MSG;
   if (bad) { if (!missing) fail(bad.error, "Couldn't load Employee Apparel"); return; }
   P.items = it.data.sort(byProgItem);
+  // The year last chosen on this device, as long as there is still something in it.
+  if (!P.loaded) P.year = storedProgYear();
+  if ((typeof P.year === "number" && !progYears().includes(P.year)) || (P.year === "none" && (!progYears().length || !P.items.some((i) => i.program_year == null)))) P.year = "all";
   const ids = new Set(P.items.map((i) => i.id));
   P.stock = st.data.filter((s) => ids.has(s.item_id));   // the view has both sides; keep this one's
   const seen = new Set();
@@ -2893,7 +2925,11 @@ async function loadProgram() {
   P.reportsReady = !docBad && !cr.error; P.docReports = {};
   if (P.reportsReady) cr.data.forEach((x) => { P.docReports[x.document_id] = x.id; });
   else if (!docBad && !progMissing(cr.error)) fail(cr.error, "Couldn't load the Employee Apparel coding reports");
-  if (!P.loaded) restoreCountDraft();
+  if (!P.loaded) {
+    restoreCountDraft();
+    // Add items starts on the year being shown, or the newest one there is.
+    if (!P.addYearSet) $("pcYear").value = typeof P.year === "number" ? P.year : P.year === "none" ? "" : (progYears()[0] || "");
+  }
   // The document under review was used or deleted somewhere else: let it go.
   if (P.read && P.read.state === "open" && !P.docs.some((x) => x.id === P.read.doc.id && !x.processed_at)) {
     if (P.read.type === "packing_slip") P.count = { requestId: null, lines: [] };
@@ -2905,7 +2941,7 @@ async function loadProgram() {
   renderProgram();
 }
 const bad3 = (list) => list.some((r) => r.error);
-function renderProgram() { renderProgStock(); renderProgRead(); renderCount(); renderGive(); renderProgDocs(); if (P.history) renderProgHistory(); }
+function renderProgram() { renderProgYear(); renderProgStock(); renderProgRead(); renderCount(); renderGive(); renderProgDocs(); if (P.history) renderProgHistory(); }
 
 $("progNav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showProgSub(b.dataset.prog); });
 function showProgSub(name) {
@@ -2917,17 +2953,34 @@ function showProgSub(name) {
   }
 }
 
+/* ---------- Program year ---------- */
+function renderProgYear() {
+  const ys = progYears(), none = P.items.some((i) => i.program_year == null);
+  $("progYearBar").style.display = ys.length ? "" : "none";   // nothing to choose between until an item has a year
+  $("progYear").innerHTML = `<option value="all">All years</option>` + ys.map((y) => `<option value="${y}">${y}</option>`).join("") + (none ? `<option value="none">No year</option>` : "");
+  $("progYear").value = String(P.year);
+  $("progYearNote").textContent = P.year === "all" ? "" : "Inventory, Give out and Give-outs show only this.";
+}
+$("progYear").addEventListener("change", () => {
+  const v = $("progYear").value; P.year = v === "all" || v === "none" ? v : Number(v);
+  try { localStorage.setItem(PROG_YEAR_KEY, String(P.year)); } catch (_) {}
+  // Add items follows the year chosen, unless something is already being added.
+  if (P.year !== "all" && !P.count.lines.length && !P.read && !P.reading) { $("pcYear").value = P.year === "none" ? "" : P.year; P.addYearSet = true; }
+  renderProgram();
+});
+
 /* ---------- Inventory ---------- */
 function renderProgStock() {
-  const inStock = P.items.filter((i) => progOnHand(i.id) > 0);
-  const total = P.stock.reduce((a, s) => a + s.qty, 0);
+  const shown = yearItems(), of = P.year === "all" ? "" : P.year === "none" ? ", no year" : `, ${P.year}`;
+  const inStock = shown.filter((i) => progOnHand(i.id) > 0);
+  const total = inStock.reduce((a, i) => a + progOnHand(i.id), 0);
   const noCost = inStock.filter((i) => i.unit_cost == null).length;
   const value = inStock.reduce((a, i) => a + progOnHand(i.id) * Number(i.unit_cost || 0), 0);
-  $("progStats").innerHTML = `<div class="stat"><div class="n">${total}</div><div class="l">${total === 1 ? "piece" : "pieces"} on hand</div></div>
-    <div class="stat"><div class="n">${inStock.length}</div><div class="l">${inStock.length === 1 ? "item" : "items"} in stock (style, colour and size)</div></div>
+  $("progStats").innerHTML = `<div class="stat"><div class="n">${total}</div><div class="l">${total === 1 ? "piece" : "pieces"} on hand${of}</div></div>
+    <div class="stat"><div class="n">${inStock.length}</div><div class="l">${inStock.length === 1 ? "item" : "items"} in stock (style, colour, size and year)</div></div>
     <div class="stat"><div class="n">${money(value)}</div><div class="l">value at cost${noCost ? `, not counting ${noCost} ${noCost === 1 ? "item" : "items"} with no cost yet` : ""}</div></div>`;
   const words = $("progSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean), show = $("progShow").value;
-  const rows = P.items.filter((i) => {
+  const rows = shown.filter((i) => {
     const oh = progOnHand(i.id);
     if (show === "in" ? oh <= 0 : show === "nocost" ? !(oh > 0 && i.unit_cost == null) : !(i.active || oh > 0)) return false;
     return words.every((w) => `${i.style_no} ${i.name} ${i.color || ""} ${i.size || ""} ${i.program_year || ""}`.toLowerCase().includes(w));
@@ -2953,7 +3006,7 @@ $("progTable").addEventListener("click", (e) => {
 function openProgAdjust(id) {
   const i = progItem(id); if (!i) return;
   const oh = progOnHand(id), by = userName(i.last_counted_by);
-  openModal(`<h2>Adjust count</h2><p>${esc(progLabel(i))} · ${esc(i.style_no)} · currently <strong>${oh}</strong> on hand</p>
+  openModal(`<h2>Adjust count</h2><p>${esc(progLabel(i))} · ${esc(i.style_no)}${yearTag(i)} · currently <strong>${oh}</strong> on hand</p>
     <div class="field"><label for="paCount">Actual count</label><input id="paCount" type="number" min="0" inputmode="numeric" value="${oh}"></div>
     <div class="field"><label for="paNotes">Reason (optional)</label><input id="paNotes" placeholder="e.g. counted twice, damaged" autocomplete="off"></div>
     <p class="hint">${i.last_counted_at ? `Last counted ${esc(shortDay(i.last_counted_at))}${by ? ` by ${esc(by)}` : ""}.` : ""} To add more, use Add items instead.</p>
@@ -2974,9 +3027,10 @@ function openProgAdjust(id) {
 
 function openProgItem(id) {
   const i = progItem(id); if (!i) return;
-  const oh = progOnHand(id), sibs = P.items.filter((x) => x.id !== id && x.style_no.toUpperCase() === i.style_no.toUpperCase());
+  // The others of this style in the same program year: the tick box below changes them together, so a whole style can be given its year in one go.
+  const oh = progOnHand(id), sibs = P.items.filter((x) => x.id !== id && x.style_no.toUpperCase() === i.style_no.toUpperCase() && yearOf(x) === yearOf(i));
   const num = (v) => (v == null ? "" : Number(v).toFixed(2));
-  openModal(`<h2>Edit item</h2><p class="hint">${esc(progLabel(i))} · ${oh} on hand</p>
+  openModal(`<h2>Edit item</h2><p class="hint">${esc(progLabel(i))}${yearTag(i)} · ${oh} on hand</p>
     <div class="row">
       <div class="field narrow"><label for="piStyle">Style number</label><input id="piStyle" value="${esc(i.style_no)}" autocomplete="off" spellcheck="false"></div>
       <div class="field"><label for="piName">Product name</label><input id="piName" value="${esc(i.name)}" autocomplete="off"></div>
@@ -2989,8 +3043,8 @@ function openProgItem(id) {
     <div class="row">
       <div class="field"><label for="piCost">Cost</label><input id="piCost" type="number" min="0" step="0.01" inputmode="decimal" value="${num(i.unit_cost)}" placeholder="What a department is charged"></div>
     </div>
-    <p class="hint">The cost is what a department is charged when the item is given out. Reading an invoice under Add items sets it too. It can wait until you know it: a give-out asks for the price if the cost is missing.</p>
-    ${sibs.length ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piAll" style="width:18px;height:18px">Also use this name, year and cost for the other ${sibs.length === 1 ? "item" : `${sibs.length} items`} with style ${esc(i.style_no)}</label>` : ""}
+    <p class="hint">The cost is what a department is charged when the item is given out. Reading an invoice under Add items sets it too. It can wait until you know it: a give-out asks for the price if the cost is missing. The same style, colour and size can be in more than one program year, each as its own item.</p>
+    ${sibs.length ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piAll" style="width:18px;height:18px">Also use this name, year and cost for the other ${sibs.length === 1 ? "item" : `${sibs.length} items`} with style ${esc(i.style_no)} ${i.program_year ? `in ${i.program_year}` : "and no year"}</label>` : ""}
     ${oh <= 0 ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piHide" style="width:18px;height:18px" ${i.active ? "" : "checked"}>Hide this item (there are none left). Counting some again brings it back.</label>` : ""}
     <div class="btn-row"><button class="btn primary" id="piSave">Save changes</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
   $("piSave").addEventListener("click", async () => {
@@ -3003,10 +3057,14 @@ function openProgItem(id) {
     if (!row.style_no || !row.name) return toast("Style number and product name are needed.", true);
     if (row.unit_cost != null && (isNaN(row.unit_cost) || row.unit_cost < 0)) return toast("The cost can't be below zero.", true);
     if (year != null && (isNaN(year) || year < 2000 || year > 2100)) return toast("Enter the program year as four digits, or leave it blank.", true);
+    // Two items can't be the same style, colour, size and year: say which one is in the way before anything is saved.
+    const moving = [{ ...i, ...row }, ...($("piAll")?.checked ? sibs.map((x) => ({ ...x, ...shared })) : [])], movingIds = new Set(moving.map((x) => x.id));
+    const clash = moving.find((m) => P.items.some((x) => !movingIds.has(x.id) && progKey(x.style_no, x.color, x.size) === progKey(m.style_no, m.color, m.size) && yearOf(x) === year));
+    if (clash) return toast(`There's already a ${progLabel(clash)} ${year ? `in program year ${year}` : "with no year"}. Fix the counts with Adjust instead.`, true);
     const btn = $("piSave"); if (btn.disabled) return; btn.disabled = true;
     let { error } = await sb.from("program_items").update(row).eq("id", id);
     if (!error && $("piAll")?.checked) ({ error } = await sb.from("program_items").update(shared).in("id", sibs.map((x) => x.id)));
-    if (error) { btn.disabled = false; return error.code === "23505" ? toast("There's already an item with that style number, colour and size.", true) : progFail(error, "Couldn't save the item"); }
+    if (error) { btn.disabled = false; return error.code === "23505" ? toast("There's already an item with that style number, colour, size and program year.", true) : progFail(error, "Couldn't save the item"); }
     closeModal(); toast("Item saved"); await loadProgram();
   });
 }
@@ -3018,7 +3076,7 @@ function saveCountDraft() {
   try {
     const read = P.read && P.read.state === "open" ? P.read : null;
     if (!P.count.lines.length && !read) return sessionStorage.removeItem(PROG_DRAFT_KEY);
-    sessionStorage.setItem(PROG_DRAFT_KEY, JSON.stringify({ test: S.testMode, requestId: P.count.requestId, lines: P.count.lines, read }));
+    sessionStorage.setItem(PROG_DRAFT_KEY, JSON.stringify({ test: S.testMode, requestId: P.count.requestId, lines: P.count.lines, read, year: $("pcYear").value }));
   } catch (_) {}
 }
 function restoreCountDraft() {
@@ -3029,18 +3087,20 @@ function restoreCountDraft() {
   if ((d.read && !read && d.read.type === "packing_slip") || (!d.lines.length && !read)) return;
   P.count = { requestId: d.requestId || newRequestId(), lines: d.lines };
   P.read = read;
+  if (typeof d.year === "string") { $("pcYear").value = d.year; P.addYearSet = true; }   // the year they were being added to
 }
 const slipOpen = () => !!P.read && P.read.state === "open" && P.read.type === "packing_slip";
 // A line read from paper can be missing what makes it an item.
 const lineNeeds = (l) => (!l.item_id && (!l.style_no || !l.name) ? "Needs details" : "");
-// Ties a line to its item, if there is one with its style number, colour and size.
+// Ties a line to its item, if there is one with its style number, colour and size in the program year being added to.
+// With none in that year the line stays as typed and becomes a new item there, even if another year has the same garment.
 function tieProgLine(l) {
-  const it = l.style_no ? P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(l.style_no, l.color, l.size)) : null;
+  const it = l.style_no ? progFind(l.style_no, l.color, l.size, addYear()) : null;
   l.item_id = it ? it.id : null;
   if (it) Object.assign(l, { style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "" });
   return l;
 }
-// After fresh data: an item may have been made since.
+// After fresh data, or a change of program year: an item may have been made since, or the lines now belong to another year's.
 function syncCountLines() { P.count.lines.forEach(tieProgLine); if (P.read && P.read.lines) P.read.lines.forEach(tieProgLine); }
 // Two lines for one style, colour and size become one.
 function mergeCountLines() {
@@ -3070,10 +3130,12 @@ function renderCount() {
 function renderCountTotal() {
   const lines = P.count.lines, slip = slipOpen(), n = lines.reduce((a, l) => a + (l.qty || 0), 0);
   const blank = lines.filter((l) => l.qty == null).length, bad = lines.filter(lineNeeds).length;
-  $("pcTotal").textContent = slip ? `${pieces(n)} into stock, of ${lines.reduce((a, l) => a + (l.shipped || 0), 0)} on the slip` : `${pieces(n)} to add`;
-  $("pcNeed").textContent = bad ? `${plural(bad, "line needs", "lines need")} a style number and name: Edit or Remove.` : blank ? `Enter how many arrived on ${plural(blank, "line")} (0 for none).` : "";
+  const yr = addYear(), yrBad = addYearBad();
+  $("pcTotal").textContent = (slip ? `${pieces(n)} into stock, of ${lines.reduce((a, l) => a + (l.shipped || 0), 0)} on the slip` : `${pieces(n)} to add`)
+    + (!lines.length || yrBad ? "" : yr ? ` · program year ${yr}` : " · no program year");
+  $("pcNeed").textContent = yrBad ? YEAR_MSG : bad ? `${plural(bad, "line needs", "lines need")} a style number and name: Edit or Remove.` : blank ? `Enter how many arrived on ${plural(blank, "line")} (0 for none).` : "";
   $("pcSaveBtn").textContent = slip ? `Receive ${pieces(n)} into stock` : "Add to stock";
-  $("pcSaveBtn").disabled = !lines.length || P.saving || blank > 0 || bad > 0;
+  $("pcSaveBtn").disabled = !lines.length || P.saving || blank > 0 || bad > 0 || yrBad;
 }
 // Colours and sizes already used for the style being typed, and its name.
 function fillStyleLists() {
@@ -3094,7 +3156,8 @@ function addCountLine() {
   const style = $("pcStyle").value.trim().toUpperCase(), color = $("pcColor").value.trim(), n = parseInt($("pcCount").value);
   const size = tidySize($("pcSize").value), name = $("pcProdName").value.trim();
   if (!style) { $("pcStyle").focus(); return toast("Enter the style number.", true); }
-  const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(style, color, size));
+  if (addYearBad()) { $("pcYear").focus(); return toast(YEAR_MSG, true); }
+  const it = progFind(style, color, size, addYear());
   if (!it && !name) { $("pcProdName").focus(); return toast("Enter the product name.", true); }
   if (isNaN(n) || n < 0 || n > 999999) { $("pcCount").focus(); return toast("Enter how many to add.", true); }
   const line = P.count.lines.find((l) => progKey(l.style_no, l.color, l.size) === progKey(style, color, size));
@@ -3107,6 +3170,8 @@ function addCountLine() {
   saveCountDraft(); renderCount(); $("pcSize").focus();
 }
 $("pcAddBtn").addEventListener("click", addCountLine);
+// A change of program year moves every line waiting to that year: each becomes that year's item, or a new item there.
+$("pcYear").addEventListener("input", () => { P.addYearSet = true; syncCountLines(); saveCountDraft(); renderCount(); renderProgRead(); });
 $("pcForm").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); addCountLine(); } });
 $("pcTable").addEventListener("input", (e) => {
   const inp = e.target.closest("[data-ci]"); if (!inp) return;
@@ -3126,12 +3191,12 @@ function openProgLineEdit(l, done) {
       <div class="field"><label for="plColor">Colour</label><input id="plColor" value="${esc(l.color || "")}" list="pcColors" autocomplete="off"></div>
       <div class="field narrow"><label for="plSize">Size</label><input id="plSize" value="${esc(l.size || "")}" list="pcSizes" autocomplete="off" autocapitalize="characters"></div>
     </div>
-    <p class="hint">A style number, colour and size already in Employee Apparel is that item, and keeps its name. Anything else becomes a new item when you save.</p>
+    <p class="hint">A style number, colour and size already in Employee Apparel for this program year is that item, and keeps its name. Anything else becomes a new item when you save.</p>
     <div class="btn-row"><button class="btn primary" id="plSave">Done</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
   $("plSave").addEventListener("click", () => {
     const next = { style_no: $("plStyle").value.trim().toUpperCase(), name: $("plName").value.trim(), color: $("plColor").value.trim(), size: tidySize($("plSize").value) };
     if (!next.style_no) { $("plStyle").focus(); return toast("Enter the style number.", true); }
-    const it = P.items.find((i) => progKey(i.style_no, i.color, i.size) === progKey(next.style_no, next.color, next.size));
+    const it = progFind(next.style_no, next.color, next.size, addYear());
     if (!it && !next.name) { $("plName").focus(); return toast("Enter the product name.", true); }
     Object.assign(l, next, { check: false }); tieProgLine(l);
     closeModal(); done();
@@ -3153,9 +3218,11 @@ $("pcClearBtn").addEventListener("click", async () => {
 $("pcSaveBtn").addEventListener("click", async () => {
   if (P.saving || !P.count.lines.length) return;
   if (slipOpen()) return saveProgSlip();
+  if (addYearBad()) return toast(YEAR_MSG, true);
+  syncCountLines();   // each line is the item in the year now in the box, or a new item there
   P.saving = true; renderCountTotal();   // a second tap can't add it twice
-  const sent = P.count.lines.reduce((a, l) => a + l.qty, 0);
-  const lines = P.count.lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size, qty: l.qty }));
+  const sent = P.count.lines.reduce((a, l) => a + l.qty, 0), year = addYear();
+  const lines = P.count.lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size, program_year: year, qty: l.qty }));
   let data, error;
   // The same request id goes with every try of this save, so a retry after a lost connection can't add it twice.
   try { ({ data, error } = await sb.rpc("program_add_stock", { p_request_id: P.count.requestId, p_lines: lines, p_test: S.testMode })); } catch (e) { error = e; }
@@ -3172,8 +3239,11 @@ $("pcSaveBtn").addEventListener("click", async () => {
 async function saveProgSlip(allowRepeat = false) {
   const r = P.read, lines = P.count.lines;
   if (P.saving || !slipOpen() || !lines.length || lines.some((l) => l.qty == null || lineNeeds(l))) return;
+  if (addYearBad()) return toast(YEAR_MSG, true);
+  syncCountLines();
   P.saving = true; renderCountTotal();
-  const rows = lines.map((l) => ({ ...(l.item_id ? { item_id: l.item_id } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size }), qty: l.qty, shipped: l.shipped ?? l.qty }));
+  const year = addYear();
+  const rows = lines.map((l) => ({ ...(l.item_id ? { item_id: l.item_id } : { style_no: l.style_no, name: l.name, color: l.color, size: l.size, program_year: year }), qty: l.qty, shipped: l.shipped ?? l.qty }));
   const header = { vendor: r.header.vendor.trim(), order_no: r.header.order_no.trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(r.header.date) ? r.header.date : "", allow_repeat_order: allowRepeat };
   let data, error;
   try { ({ data, error } = await sb.rpc("program_receive_slip", { p_request_id: r.requestId, p_document_id: r.doc.id, p_header: header, p_lines: rows, p_test: S.testMode })); } catch (e) { error = e; }
@@ -3270,8 +3340,9 @@ function openProgRead(doc, res, type) {
   const count = (l) => Math.max(0, Math.round(Number(l.qty) || 0));
   const ident = (l) => {
     const it = l.item_id && progItem(l.item_id), base = { description: l.description || "", note: l.note || "", check: l.confidence === "low" || l.confidence === "none" };
-    return it ? { ...base, item_id: it.id, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "" }
-      : tieProgLine({ ...base, item_id: null, style_no: String(l.style_no || "").trim().toUpperCase(), name: String(l.name || l.description || "").trim(), color: String(l.color || "").trim(), size: tidySize(l.size) });
+    // The reader names a garment by one of its items, of any year. Which item the line is depends on the year being added to.
+    return tieProgLine(it ? { ...base, item_id: null, style_no: it.style_no, name: it.name, color: it.color || "", size: it.size || "" }
+      : { ...base, item_id: null, style_no: String(l.style_no || "").trim().toUpperCase(), name: String(l.name || l.description || "").trim(), color: String(l.color || "").trim(), size: tidySize(l.size) });
   };
   P.read = { doc, state: "open", type, raw: res, detected: h.document_type || null, requestId: newRequestId(), decoOn: true, charges: c, notes: res.notes || "", lines: null,
     other: Math.round((res.other_charges || []).reduce((a, x) => a + (Number(x.amount) || 0), 0) * 100) / 100,
@@ -3309,6 +3380,7 @@ function progSlipHtml(r) {
     <div class="row">${prField("vendor", "Vendor", h.vendor)}${prField("order_no", "Order number", h.order_no, "", "field narrow")}${prField("date", "Date", h.date, 'type="date"', "field narrow")}</div>
     ${r.notes ? `<p class="hint">${esc(r.notes)}</p>` : ""}
     <p class="hint">Each line is filled in with what the slip lists, and all of it goes into stock: employees' own orders are given out from stock afterwards, under Give out. Change a number only when what arrived differs from the slip.</p>
+    <p class="hint">Adding to program year: <strong>${addYearWords()}</strong>. Change it in the box at the top of this page before saving.</p>
     <div class="btn-row"><button class="btn small" id="prDiscard">Discard this slip</button></div>`;
 }
 const progInvoiceLive = (r) => r.lines.filter((l) => !l.skip);
@@ -3333,6 +3405,7 @@ function progInvoiceHtml(r) {
       <tbody>${rows || `<tr><td colspan="8" class="empty">No garment lines were found on it.</td></tr>`}</tbody></table></div>
     <p class="hint" id="prCheck"></p>
     <p class="hint">Set-up fees are never part of an item's cost. They are kept on the invoice.</p>
+    <p class="hint">Program year: <strong>${addYearWords()}</strong>. Costs are set on that year's items only, and a line with no item in that year makes one. Change it in the box at the top of this page before saving.</p>
     <div class="btn-row"><button class="btn primary" id="prApply">${n ? `Set the cost of ${plural(n, "item")}` : "Save invoice"}</button><button class="btn" id="prDiscard">Discard this invoice</button></div>`;
 }
 // Do the lines and charges add up to the total printed on the invoice?
@@ -3379,17 +3452,19 @@ $("prReview").addEventListener("click", async (e) => {
 async function saveProgInvoice() {
   const r = P.read; if (P.saving || !r || r.state !== "open" || r.type !== "invoice") return;
   const live = progInvoiceLive(r), h = r.header, num = (v) => (v === "" ? null : Number(v));
+  if (addYearBad()) return toast(YEAR_MSG, true);
+  syncCountLines();
   if (live.some(lineNeeds)) return toast("Some lines need a style number and name. Use Edit on them, or tick Skip.", true);
   if (live.some((l) => l.new_cost === "" || isNaN(Number(l.new_cost)) || Number(l.new_cost) < 0)) return toast("Enter a cost for every line, or tick Skip.", true);
   if ([h.total, h.setup_fees].some((v) => v !== "" && (isNaN(Number(v)) || Number(v) < 0))) return toast("The invoice total and set-up fees must be numbers.", true);
   // The coding report for accounting is made from the total, and a saved invoice's figures can't be changed.
   if (h.total === "" && !confirm("Save this invoice without its total? Accounting's coding report needs the total, and adding it later means deleting the invoice and reading it again.")) return;
-  const groups = new Map();
+  const groups = new Map(), year = addYear();
   live.forEach((l) => {
     const k = l.item_id || progKey(l.style_no, l.color, l.size), g = groups.get(k) || { l, w: 0, sum: 0, qty: 0 }, w = l.qty > 0 ? l.qty : 1;
     g.w += w; g.sum += w * Number(l.new_cost); g.qty += l.qty; groups.set(k, g);
   });
-  const rows = [...groups.values()].map((g) => ({ ...(g.l.item_id ? { item_id: g.l.item_id } : { style_no: g.l.style_no, name: g.l.name, color: g.l.color, size: g.l.size }),
+  const rows = [...groups.values()].map((g) => ({ ...(g.l.item_id ? { item_id: g.l.item_id } : { style_no: g.l.style_no, name: g.l.name, color: g.l.color, size: g.l.size, program_year: year }),
     new_cost: (Math.round((g.sum / g.w) * 100 + Number.EPSILON) / 100).toFixed(2), qty: g.qty }));
   const header = { vendor: h.vendor.trim(), invoice_no: h.invoice_no.trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(h.date) ? h.date : "", total: num(h.total), setup_fees: num(h.setup_fees), other_charges: r.other || null };
   const btn = $("prApply"); P.saving = true; if (btn) btn.disabled = true;
@@ -3434,11 +3509,12 @@ function addGiveLine(itemId) {
 }
 function renderGiveList() {
   const words = $("pgSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean), el = $("pgList");
-  const hits = P.items.filter((i) => progOnHand(i.id) > 0 && words.every((w) => `${i.style_no} ${i.name} ${i.color || ""} ${i.size || ""}`.toLowerCase().includes(w)));
+  // Only the program year being shown, oldest year first so leftovers go out before newer stock (the owner, 2026-12-14).
+  const hits = yearItems().filter((i) => progOnHand(i.id) > 0 && words.every((w) => `${i.style_no} ${i.name} ${i.color || ""} ${i.size || ""} ${i.program_year || ""}`.toLowerCase().includes(w))).sort(byOldest);
   el.style.display = "";
-  el.innerHTML = hits.length ? hits.slice(0, 60).map((i) => `<button type="button" data-gadd="${i.id}"><strong>${esc(progLabel(i))}</strong> <span class="meta">· ${esc(i.style_no)} · ${progOnHand(i.id)} on hand</span></button>`).join("")
+  el.innerHTML = hits.length ? hits.slice(0, 60).map((i) => `<button type="button" data-gadd="${i.id}"><strong>${esc(progLabel(i))}</strong> <span class="meta">· ${esc(i.style_no)}${yearTag(i)} · ${progOnHand(i.id)} on hand</span></button>`).join("")
     + (hits.length > 60 ? `<div class="empty">${hits.length - 60} more. Type more to narrow it down.</div>` : "")
-    : `<div class="empty">${P.items.length ? "Nothing in stock matches." : "Nothing in stock yet."}</div>`;
+    : `<div class="empty">${P.items.length ? "Nothing in stock matches" : "Nothing in stock yet"}${P.year === "all" ? "." : ` ${P.year === "none" ? "among the items with no year" : `in ${P.year}`}. Set Show program year to All years to see the rest.`}</div>`;
 }
 $("pgSearch").addEventListener("input", renderGiveList);
 $("pgSearch").addEventListener("focus", renderGiveList);
@@ -3456,7 +3532,7 @@ function renderGive() {
   $("pgPriceHead").style.display = type === "none" ? "none" : "";
   $("pgTable").querySelector("tbody").innerHTML = P.give.lines.length ? P.give.lines.map((l, n) => {
     const it = progItem(l.item_id);
-    return `<tr><td>${esc(progLabel(it))}<div class="was">${esc(it.style_no)} · ${progOnHand(l.item_id)} on hand</div></td>
+    return `<tr><td>${esc(progLabel(it))}<div class="was">${esc(it.style_no)}${yearTag(it)} · ${progOnHand(l.item_id)} on hand</div></td>
       <td class="num"><input type="number" min="1" inputmode="numeric" value="${l.qty}" data-gqty="${n}" aria-label="How many"><div class="short" data-gshort="${n}"></div></td>
       ${type === "none" ? "" : `<td class="num"><input type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.price)}" placeholder="0.00" data-gprice="${n}" aria-label="Price each"></td>`}
       <td class="num" data-gtotal="${n}"></td>
@@ -3553,7 +3629,7 @@ function historyRows() {
   const type = $("phCharge").value, words = $("phSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return P.history.rows.filter((g) => {
     const it = progItem(g.item_id) || {};
-    return (!type || g.charge_type === type) && words.every((w) => `${g.recipient_name} ${it.style_no || ""} ${it.name || ""} ${it.color || ""} ${it.size || ""}`.toLowerCase().includes(w));
+    return (!type || g.charge_type === type) && inProgYear(it) && words.every((w) => `${g.recipient_name} ${it.style_no || ""} ${it.name || ""} ${it.color || ""} ${it.size || ""}`.toLowerCase().includes(w));
   });
 }
 function renderProgHistory() {
@@ -3564,7 +3640,7 @@ function renderProgHistory() {
   $("phTable").querySelector("tbody").innerHTML = rows.length ? rows.map((g) => {
     const it = progItem(g.item_id), rd = giveDept(g.recipient_department_id), cd = giveDept(g.charge_department_id);
     return `<tr><td>${esc(fmtWhen(g.given_at))}</td><td>${esc(g.recipient_name)}<div class="sub">${esc(deptLabel(rd))}</div></td>
-      <td>${esc(it ? progLabel(it) : "Deleted item")}<div class="sub">${esc(it?.style_no || "")}</div></td><td class="num">${g.qty}</td>
+      <td>${esc(it ? progLabel(it) : "Deleted item")}<div class="sub">${esc(it?.style_no || "")}${yearTag(it)}</div></td><td class="num">${g.qty}</td>
       <td>${g.charge_type === "department" ? `Dept ${esc(deptLabel(cd))}` : CHARGE_WORDS[g.charge_type]}</td>
       <td class="num">${g.charge_type === "none" ? "" : money(g.unit_price)}</td><td class="num">${g.charge_type === "none" ? "" : money(g.qty * Number(g.unit_price))}</td>
       <td>${esc(g.notes || "")}</td><td>${esc(userName(g.entered_by))}</td><td class="actions"><button class="btn small" data-gundo="${g.id}">Undo</button></td></tr>`;

@@ -36,10 +36,14 @@
 //   notes: string
 // }
 //
-// An item is one style number, colour and size. item_id is set only when the
-// model picked an item that is in the catalog; the page also matches by style
-// number, colour and size, and anything else is offered as a new item. Nothing
-// is written to the database here: the page does that after review.
+// The app keeps one item per style number, colour, size and program year, but a
+// garment is the same garment in every year, so the catalog the model sees lists
+// each style number, colour and size once (the newest year's). item_id is set
+// only when the model picked a garment that is in that catalog: it says which
+// garment a line is, not which year. The page finds or makes that garment's item
+// in the program year being worked on; it also matches by style number, colour
+// and size, and anything else is offered as a new item. Nothing is written to the
+// database here: the page does that after review.
 //
 // Secrets: ANTHROPIC_API_KEY_APPAREL (the same one invoice-extract uses), plus
 // the SUPABASE_* variables Supabase injects. Deployed with gateway JWT
@@ -170,6 +174,15 @@ const blankToNull = (s: string | null | undefined): string | null => (typeof s =
 type Item = { id: string; style_no: string; name: string; color: string | null; size: string | null };
 type DocType = "invoice" | "packing_slip";
 
+// One catalog entry per garment: the first of each style number, colour and size, whatever the capitals. The caller
+// passes the newest program year first, so that year's name and spelling are the ones the model is shown.
+const garmentKey = (i: Item): string => [i.style_no.trim().toUpperCase(), (i.color ?? "").trim().toLowerCase(), (i.size ?? "").trim().toLowerCase()].join("|");
+function oncePerGarment(items: Item[]): Item[] {
+  const seen = new Set<string>();
+  const kept = items.filter((i) => { const k = garmentKey(i); if (seen.has(k)) return false; seen.add(k); return true; });
+  return kept.sort((a, b) => garmentKey(a).localeCompare(garmentKey(b)));
+}
+
 function systemPrompt(items: Item[], docType: DocType): string {
   const catalog = items.map((i) => ({ id: i.id, style_no: i.style_no, name: i.name, color: i.color ?? "", size: i.size ?? "" }));
   const purpose = docType === "packing_slip"
@@ -229,15 +242,17 @@ async function extract(admin: SupabaseClient, documentId: string, includeTest: b
     throw new HttpError(415, `Unsupported file type (${mime || "unknown"}). Use a PDF, JPEG or PNG.`);
   }
 
-  const { data: items, error: itErr } = await admin.from("program_items").select("id, style_no, name, color, size").eq("is_test", includeTest).order("style_no").order("color").order("size");
+  const { data: rows, error: itErr } = await admin.from("program_items").select("id, style_no, name, color, size").eq("is_test", includeTest)
+    .order("program_year", { ascending: false, nullsFirst: false }).order("id");
   if (itErr) throw new HttpError(500, `Couldn't load the Employee Apparel items: ${itErr.message}`);
+  const items = oncePerGarment((rows ?? []) as Item[]);
 
   const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY_APPAREL });
   const response = await client.messages.parse({
     model: MODEL,
     max_tokens: 16000,
     output_config: { effort: "high", format: zodOutputFormat(Extraction) },
-    system: systemPrompt((items ?? []) as Item[], docType),
+    system: systemPrompt(items, docType),
     messages: [{
       role: "user",
       content: [
@@ -253,7 +268,7 @@ async function extract(admin: SupabaseClient, documentId: string, includeTest: b
   if (!raw) throw new HttpError(502, "Claude returned an unreadable answer. Try again.");
 
   // An item id counts only when it is really in the catalog the model was given.
-  const itemIds = new Set((items ?? []).map((i: Item) => i.id));
+  const itemIds = new Set(items.map((i) => i.id));
   const cleaned = raw.lines.map((l) => {
     const item_id = l.item_id && itemIds.has(l.item_id.trim()) ? l.item_id.trim() : null;
     return { ...l, style_no: blankToNull(l.style_no)?.toUpperCase() ?? null, name: blankToNull(l.name), color: blankToNull(l.color), size: blankToNull(l.size),

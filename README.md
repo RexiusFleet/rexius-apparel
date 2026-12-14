@@ -33,9 +33,10 @@ If the repository ever moves again, update the `ALLOWED_ORIGINS` list in the fou
 - `supabase/migrations/20261202230000_lock_coded_invoice_figures.sql` — an invoice with a saved coding report can't have its total, set-up fees or type changed until the report is deleted (a trigger on `apparel.invoices`). Its check query at the bottom lists any invoice already out of step with its saved report. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261209120000_rexius_signin.sql` — sign-in from the Rexius app: `employee_id` and `login_made_by_apparel` on `apparel.app_users` (only the Edge Functions can set them), the service-role-only `apparel.auth_user_ids_by_employee()`, and employee numbers on the Users screen's list. See "Sign-in from the Rexius app" below. Run once, the same way, before deploying `admin-users` and `apparel-rexius-signin` and pushing the page; safe to re-run.
 - `supabase/migrations/20261210120000_employee_apparel_program.sql` — the Employee Apparel Program's own inventory, as first built with stock kept by box: the `apparel.program_items`, `program_moves` and `program_give_outs` tables, the `apparel.program_stock` view, and the admin-only functions that record a give-out, undo one and clear test data. Nothing in it touches the high-vis tables. See "Employee Apparel Program" below. Run once, before the next file. Not safe to re-run once the next file has run: it stops with an error and changes nothing.
-- `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql` — takes the boxes out of the Employee Apparel Program: deletes `apparel.program_boxes` and `program_count_box()`, keeps each item's count, and adds `apparel.program_add_stock()` (adds counted stock, once per request id) and `apparel.program_set_count()` (Adjust). Run once, the same way, before pushing the page; safe to re-run.
-- `supabase/migrations/20261214120000_employee_apparel_paperwork.sql` — packing slips and invoices for the Employee Apparel Program: the `apparel.program_documents` and `program_cost_updates` tables, and `apparel.program_receive_slip()`, `program_apply_invoice()` and `program_delete_document()`. Run once, the same way, before deploying `program-extract` and pushing the page; safe to re-run, but run the coding reports file again after it.
+- `supabase/migrations/20261210180000_employee_apparel_no_boxes.sql` — takes the boxes out of the Employee Apparel Program: deletes `apparel.program_boxes` and `program_count_box()`, keeps each item's count, and adds `apparel.program_add_stock()` (adds counted stock, once per request id) and `apparel.program_set_count()` (Adjust). Run once, the same way, before pushing the page; safe to re-run, but run the program year file again after it.
+- `supabase/migrations/20261214120000_employee_apparel_paperwork.sql` — packing slips and invoices for the Employee Apparel Program: the `apparel.program_documents` and `program_cost_updates` tables, and `apparel.program_receive_slip()`, `program_apply_invoice()` and `program_delete_document()`. Run once, the same way, before deploying `program-extract` and pushing the page; safe to re-run, but run the coding reports and program year files again after it.
 - `supabase/migrations/20261214200000_employee_apparel_coding_reports.sql` — invoice coding reports for the Employee Apparel Program: the `apparel.program_coding_reports` and `program_coding_report_lines` tables, `apparel.program_coding_report()` and `program_delete_coding_report()`, and newer versions of `program_undo_give_out()` and `program_clear_test()`. Run once, the same way, before pushing the page; safe to re-run.
+- `supabase/migrations/20261214230000_employee_apparel_program_year.sql` — makes the program year part of what an Employee Apparel item is: the same style number, colour and size in two years are two items. It changes the `program_items_identity_key` index, adds `apparel.program_line_year()`, and holds newer versions of `program_add_stock()` and `program_item_for_line()`. It changes no rows. Run once, the same way, before deploying `program-extract` and pushing the page; safe to re-run.
 - `supabase/migrations/20261207120000_refuse_repeat_invoices.sql` — the same invoice can't be saved twice: no two invoices on one side of test mode with the same vendor and invoice number (a trigger on `apparel.invoices`, and `apparel.invoice_no_key`; see "The same invoice twice" below). Its check query at the bottom lists invoices saved before it that already repeat. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261203120000_no_checkout_below_zero.sql` — a check out can't take an item below zero (a trigger on `apparel.transactions`; see "Never more than on hand" below). Its optional query at the bottom lists items already below zero. Run once, the same way, before pushing the page; safe to re-run.
 - `supabase/migrations/20261206120000_record_counts.sql` — last counted: `last_counted_at` and `last_counted_by` on `apparel.items` and `apparel.inventory` (filled in from earlier count adjustments the first time it runs), and the admin-only `apparel.record_count()` that Adjust count saves through. Holds the current version of `apparel.inventory`. See "Finding and counting items on Inventory" below. Run once, the same way, before pushing the page; safe to re-run.
@@ -533,23 +534,34 @@ This is stages 1 and 2 of three. Stage 2 (2026-12-14) reads the vendor's packing
 
 ### What it keeps
 
-- **Items.** One item per vendor style number, colour and size, made as you count. Each has one count, a product name and, optionally, a program year and a **Cost**: what a department is charged when the item is given out. The cost can wait until you know it, and reading an invoice sets it. *Show → Missing a cost* lists items in stock without one.
+- **Items.** One item per vendor style number, colour, size and program year, made as you count (see Program years, below). Each has one count, a product name and a **Cost**: what a department is charged when the item is given out. The cost can wait until you know it, and reading an invoice sets it. *Show → Missing a cost* lists items in stock without one.
   - Items also had an **Employee price**, the rounded price an employee pays, until 2026-12-14. It was taken off the page with the *Employee pays* give-out, because nothing uses it. Prices already typed are still in the database (`program_items.employee_price`), and nothing in the page shows or changes them.
 - **Give-outs.** Who received it (a typed name and their department), which item, how many, how it was charged and at what price.
 
 It doesn't record which box or shelf a piece is in (since 2026-12-10; the first version did, for a few hours).
 
+### Program years
+
+Leftovers from several years' programs sit in stock together, so every item belongs to a program year, and the same garment in two years is two items (since 2026-12-14; before that the year was only a label).
+
+- **What an item is.** A style number, colour, size and program year. Three Sample Polos (ZZ100), Navy, M left from 2025 and ten more from the 2027 order are two items: each has its own count and its own cost, so the 2027 invoice doesn't change what the 2025 leftovers cost. An item with no year is its own item too.
+- **Show program year**, at the top of the tab, appears once any item has a year. Choose a year and Inventory, the Give out list and the Give-outs list show only that year, so in 2027 you can work with just the 2027 program. *All years* shows everything, and *No year* the items that haven't been given one. The choice is remembered on that device.
+- **Add to program year**, at the top of Add items, is the year everything typed or read below goes into: lines you add, a packing slip's pieces and an invoice's costs. It starts on the year being shown, or the newest one there is. Leave it blank only for leftovers whose year you don't know. Changing it moves every line still waiting: each becomes that year's item, or a new item there.
+- **Older first.** The Give out list puts the oldest year at the top and shows each item's year, so leftovers go out before newer stock. Items with no year count as the oldest.
+- **Giving the items you already have a year.** **Edit** one, type its program year and tick *Also use this name, year and cost for the other items with style …*: every colour and size of that style in the same year (or with no year) moves with it.
+- **Two items can't be the same style, colour, size and year.** Edit says so when a change of year would land an item on one that's already there. They aren't merged: leave them as two, or fix the counts with **Adjust**.
+
 ### Add items
 
 **Employee Apparel → Add items.** It is for leftovers as you count through them and for new stock as it arrives (it was called Count stock for an hour on 2026-12-10). The panel at the top reads a packing slip or invoice: see the next section.
 
-1. Add one line for each style, colour and size: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
+1. Check **Add to program year** at the top (Program years, above). Then add one line for each style, colour and size: style number, product name, colour, size and how many. Press Enter or **Add line**. The style, name and colour stay filled in, so the next size only needs its size and count. A style number used before fills in its name and suggests its colours.
 2. **Add to stock.** Save as often as you like, for example after each box.
 
 - **It adds.** Saving adds what's listed to each item's count, so the same item turning up in a second box is just added again. A line for an item already in stock says how many it is being added to.
 - **Saved once.** The button locks while saving, and each save carries its own id, so a second tap or a retry after a lost connection adds nothing more. The page says so when that happens.
 - **The same item twice in one list** is added to the line already there, and the page says so.
-- **New items** are tagged *New item* until saved. Style numbers are stored in capitals, and an item is found by its style number, colour and size whatever the capitals.
+- **New items** are tagged *New item* until saved. Style numbers are stored in capitals, and an item is found by its style number, colour and size, whatever the capitals, in the program year being added to. The same garment in another year doesn't count: the line is a new item for this year, and the total under the list says which year.
 - **Lines not yet saved are kept** if the page reloads (a phone that put the tab to sleep), until they're saved, started over or you sign out. The app won't update itself to a new version in the middle of them.
 - **A wrong count** is put right with **Adjust** on the Inventory list, not by adding again.
 
@@ -565,13 +577,13 @@ A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 i
 2. Each line is filled in with what the slip lists (since later on 2026-12-14; at first every line started blank). Change a number only when what arrived differs from the slip, a short box say. The total under the list says how many are going into stock out of how many the slip lists. A box left empty stops the save until it has a number.
 3. Check the vendor, order number and date, then **Receive … into stock**.
 
-- **Fixing a line.** **Edit** changes its style number, name, colour or size. A line tagged *Check* is one the reader wasn't sure of, and *Needs details* means it couldn't find a style number or name: edit or remove it. A style number, colour and size already in Employee Apparel is that item; anything else is tagged *New item* and is made when you save.
+- **Fixing a line.** **Edit** changes its style number, name, colour or size. A line tagged *Check* is one the reader wasn't sure of, and *Needs details* means it couldn't find a style number or name: edit or remove it. A style number, colour and size already in Employee Apparel for the program year being added to is that item; anything else is tagged *New item* and is made in that year when you save. The review names the year.
 - **A line with 0** (nothing of it arrived) still makes its item, with nothing on hand.
 - **Saved once.** The button locks while saving and the slip carries its own id, so a second tap or a retry after a lost connection adds nothing more. The database refuses a slip that has already been received.
 - **The same order again.** A second slip with the same vendor and order number asks *Receive it again?* first. Say yes only for a real second box.
 - **Costs.** A packing slip never sets a cost or a price.
 
-**An invoice sets Cost**, which is what a department is charged. It adds no stock.
+**An invoice sets Cost**, which is what a department is charged. It adds no stock. It sets the cost of the items in the program year being added to and no other year's, and the review names the year.
 
 1. The review lists each garment line with its quantity, garment price, share of the logo charges and the **new cost** (garment plus logos), next to the cost the item has now. Logo charges (embroidery, screen printing) are spread equally over the pieces; untick the box to leave them out. Change any cost by typing over it, or tick **Skip** to leave an item's cost alone.
 2. Check the vendor, invoice number, date, total and set-up fees. The line under the table adds everything up and says whether it matches the invoice total.
@@ -620,7 +632,7 @@ The arithmetic is in `apparel.program_coding_report(document, save)`, which retu
    - **No charge**: nothing is charged, and a reason is needed (a replacement for a damaged one, say).
 
    There was an *Employee pays* choice until 2026-12-14. It was taken off because every piece is charged to a department, and a give-out recorded that way never reached an invoice's coding report. Ones recorded before still show under Give-outs (*Charge → Employee pays* finds them).
-3. Find each item and set how many.
+3. Find each item and set how many. The list shows the program year chosen at the top of the tab, oldest year first, with each item's year.
 4. **Record give-out.**
 
 - **Prices** fill in from the item for the charge type chosen, and can be changed for this give-out. Switching the charge type swaps them, except any you typed. An item with no price yet asks for one.
@@ -630,14 +642,14 @@ The arithmetic is in `apparel.program_coding_report(document, save)`, which retu
 
 ### Give-outs and the CSV for accounting
 
-**Employee Apparel → Give-outs** lists them for a date range (it opens on this year), with totals for what employees pay and what departments are charged. Filter by charge type or search by name, item or style number. **Download CSV** saves what's listed, one row per item given out: date, recipient, their department code and name, charge type, the department charged (code and name), style number, item, colour, size, program year, quantity, unit price, total, notes and who entered it. A test file is named `TEST-employee-apparel-give-outs-…`.
+**Employee Apparel → Give-outs** lists them for a date range (it opens on this year), with totals for what employees pay and what departments are charged. Filter by charge type or search by name, item or style number; with a program year chosen at the top of the tab, only that year's items are listed. **Download CSV** saves what's listed, one row per item given out: date, recipient, their department code and name, charge type, the department charged (code and name), style number, item, colour, size, program year, quantity, unit price, total, notes and who entered it. A test file is named `TEST-employee-apparel-give-outs-…`.
 
 ### Inventory
 
-**Employee Apparel → Inventory** lists each item with how many are on hand and its cost, with pieces, items and value at cost at the top.
+**Employee Apparel → Inventory** lists each item with its program year, how many are on hand and its cost, with pieces, items and value at cost at the top. With a program year chosen at the top of the tab, the list and the totals are for that year.
 
 - **Adjust** sets an item's count to what is actually there, with an optional reason. The database works out the difference from the count at that moment, so saving it twice changes nothing. It also shows when the item was last counted. To add more, use Add items instead.
-- **Edit** changes an item's details and cost. A tick box copies the name, year and cost to every other colour and size of the same style number. An item with none left can be hidden; counting some again brings it back.
+- **Edit** changes an item's details and cost. A tick box copies the name, year and cost to every other colour and size of the same style number in the same program year. An item with none left can be hidden; counting some again brings it back.
 
 ### Test mode
 
@@ -645,13 +657,14 @@ Test mode has its own items, give-outs and paperwork, kept apart from the real o
 
 ### How it works
 
-- `apparel.program_items` (unique by style number, colour and size on each side of test mode), `apparel.program_moves` (every stock change: `count` for stock counted in, `receive` for a packing slip, `adjust`, `give_out`; an item's count is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view, one row per item.
+- `apparel.program_items` (unique by style number, colour, size and program year on each side of test mode, with no year counting as a year of its own), `apparel.program_moves` (every stock change: `count` for stock counted in, `receive` for a packing slip, `adjust`, `give_out`; an item's count is the sum) and `apparel.program_give_outs`. The page reads counts from the `apparel.program_stock` view, one row per item.
 - Only active admins can read any of it. From the page they can edit an item's details and nothing else: stock and give-outs change only through `apparel.program_add_stock()`, `apparel.program_set_count()`, `apparel.program_give_out()`, `apparel.program_undo_give_out()` and `apparel.program_clear_test()`, which are admin-only and wait their turn on each item, so two saves on one item go one at a time.
+- A line sent to `program_add_stock()`, `program_receive_slip()` or `program_apply_invoice()` names an item by its id, or by style number, colour, size and `program_year`, which finds the item in that year or makes it there. `apparel.program_line_year()` reads the year and refuses anything that isn't one.
 - `program_add_stock()` and `program_give_out()` each take a request id made by the page. One they have seen before changes nothing and returns the first save.
 - `program_give_out()` works out the price when none is sent (employee price or cost, by charge type; the page no longer sends the employee type, but the database still takes it), checks the departments are active and on the right side of test mode, and returns the rows it saved.
 - The `items.program` column from the first design (`highvis` on every item) is not used: program stock is in its own tables, not in `apparel.items`.
 - **Paperwork** (since 2026-12-14). `apparel.program_documents` holds each packing slip and invoice (its file is in the private `apparel-invoices` bucket under `program/`, beside the high-vis documents, which are in `apparel.invoices`). The page can add a document's row and nothing else. `apparel.program_receive_slip()` adds a slip's stock as `receive` moves tied to the document; `apparel.program_apply_invoice()` sets `program_items.unit_cost` and logs each change in `apparel.program_cost_updates`; `apparel.program_delete_document()` takes either back, with a preview first. Each takes a request id, so the same save sent twice is one save, and a document can be used once. Vendors compare with `apparel.norm_vendor` and invoice numbers with `apparel.invoice_no_key`, the same as high-vis.
-- **The reader** is the `program-extract` Edge Function: the program's own copy of `invoice-extract`, so nothing about reading high-vis paperwork changed. It is given the program's items for that side of test mode, returns one line per garment, colour and size with the manufacturer's style number, is told never to return people's names, and uses `invoice-extract/spread.ts` to spread logo charges. It writes nothing. It uses Claude Opus 5.5 and the same `ANTHROPIC_API_KEY_APPAREL` secret, and only active admins can call it.
+- **The reader** is the `program-extract` Edge Function: the program's own copy of `invoice-extract`, so nothing about reading high-vis paperwork changed. It is given the program's items for that side of test mode, each style number, colour and size once whatever years it is in, and returns one line per garment, colour and size with the manufacturer's style number. It says which garment a line is, and the page picks that garment's item in the program year being added to. It is told never to return people's names, and uses `invoice-extract/spread.ts` to spread logo charges. It writes nothing. It uses Claude Opus 5.5 and the same `ANTHROPIC_API_KEY_APPAREL` secret, and only active admins can call it.
 - **The first two SQL files.** `20261210120000_employee_apparel_program.sql` made the tables with stock kept by box. `20261210180000_employee_apparel_no_boxes.sql`, the same day, deleted the boxes and keeps each item's count as it was. The second is safe to re-run. Once it has run, the first stops with an error if run again and changes nothing, so a new database needs both, in order, once.
 
 ### Setup
@@ -673,6 +686,16 @@ For packing slips and invoices (stage 2), once, in this order:
    It needs no new secret: it uses `ANTHROPIC_API_KEY_APPAREL`, already set for `invoice-extract`.
 3. Push `index.html`. (Until the SQL file has run, Add items shows a note saying so in place of the read panel, and the rest of the tab works as before.)
 4. **Try it.** Turn on test mode and open **Employee Apparel → Add items**. Download the sample packing slip from the link in the read panel, choose it and press **Read file**. Three lines appear, filled in with 5, 4 and 1 from the slip. Press **Receive 10 pieces into stock**: Inventory shows 5 and 4 Sample Polos and 1 Sample Fleece. Then read the sample invoice as *An invoice*: the review shows a new cost of $16.50 on each polo and $32.50 on the fleece, set-up fees of $35.00, and totals matching $228.00. Press **Set the cost of 3 items**, and Inventory shows those costs. **Paperwork** lists both; delete the packing slip there and the 10 pieces come back out. Then **Inventory → Clear Employee Apparel test data**.
+
+For program years, once, in this order:
+
+1. Run `supabase/migrations/20261214230000_employee_apparel_program_year.sql` in the SQL Editor. The result is one row: `year_in_identity true`, then how many items there are and how many have no year yet. It changes no items. Safe to re-run.
+2. Deploy the reader again, so it lists each garment once however many years it is in:
+   ```bash
+   supabase functions deploy program-extract --no-verify-jwt
+   ```
+3. Push `index.html`.
+4. **Try it.** Turn on test mode and open **Employee Apparel → Add items**. Type `2025` in *Add to program year*, add style `ZZ100`, *Sample Polo*, *Navy*, size M, 3, and press **Add to stock**. Change the year to `2027` and add the same polo again, 10 this time: the line is tagged *New item*, and the total says *program year 2027*. **Add to stock**. Inventory shows two rows, 3 from 2025 and 10 from 2027, and *Show program year* has appeared at the top: choose 2027 and only the 10 show. Back on *All years*, open **Give out** and click in *Find an item*: the 2025 polo is listed above the 2027 one. Then **Inventory → Clear Employee Apparel test data**.
 
 For invoice coding reports, once, in this order:
 
