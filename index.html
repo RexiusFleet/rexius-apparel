@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261214162857">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261214163920">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -602,9 +602,9 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
         <div class="panel quiet">
           <div class="row">
             <div class="field"><label for="progSearch">Search</label><input id="progSearch" placeholder="Style number, name, colour or size" autocomplete="off"></div>
-            <div class="field narrow"><label for="progShow">Show</label><select id="progShow"><option value="in">In stock</option><option value="all">All items</option><option value="noprice">Missing a price</option></select></div>
+            <div class="field narrow"><label for="progShow">Show</label><select id="progShow"><option value="in">In stock</option><option value="all">All items</option><option value="nocost">Missing a cost</option></select></div>
           </div>
-          <div class="table-wrap"><table id="progTable"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">On hand</th><th class="num">Employee price</th><th class="num">Cost</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div class="table-wrap"><table id="progTable"><thead><tr><th>Style</th><th>Item</th><th>Size</th><th class="num">On hand</th><th class="num">Cost</th><th></th></tr></thead><tbody></tbody></table></div>
         </div>
         <div class="panel" id="progTestPanel" style="display:none">
           <h3>Test data</h3>
@@ -2929,15 +2929,15 @@ function renderProgStock() {
   const words = $("progSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean), show = $("progShow").value;
   const rows = P.items.filter((i) => {
     const oh = progOnHand(i.id);
-    if (show === "in" ? oh <= 0 : show === "noprice" ? !(oh > 0 && (i.employee_price == null || i.unit_cost == null)) : !(i.active || oh > 0)) return false;
+    if (show === "in" ? oh <= 0 : show === "nocost" ? !(oh > 0 && i.unit_cost == null) : !(i.active || oh > 0)) return false;
     return words.every((w) => `${i.style_no} ${i.name} ${i.color || ""} ${i.size || ""} ${i.program_year || ""}`.toLowerCase().includes(w));
   });
   $("progTable").querySelector("tbody").innerHTML = rows.length ? rows.map((i) => {
     const oh = progOnHand(i.id);
     return `<tr><td>${esc(i.style_no)}</td><td>${esc(progName(i))}${i.program_year ? ` <span class="sub">· ${i.program_year}</span>` : ""}</td><td>${esc(i.size || "")}</td>
-      <td class="num"><strong>${oh}</strong></td><td class="num">${priceCell(i.employee_price)}</td><td class="num">${priceCell(i.unit_cost)}</td>
+      <td class="num"><strong>${oh}</strong></td><td class="num">${priceCell(i.unit_cost)}</td>
       <td class="actions">${oh > 0 ? `<button class="btn small" data-pgive="${i.id}">Give out</button>` : ""}<button class="btn small" data-padjust="${i.id}">Adjust</button><button class="btn small" data-pedit="${i.id}">Edit</button></td></tr>`;
-  }).join("") : `<tr><td colspan="7" class="empty">${P.items.length ? "No items match." : `Nothing here yet${S.testMode ? " in test mode" : ""}. Start with Add items.`}</td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="empty">${P.items.length ? "No items match." : `Nothing here yet${S.testMode ? " in test mode" : ""}. Start with Add items.`}</td></tr>`;
   $("progTestPanel").style.display = S.testMode ? "" : "none";
 }
 $("progSearch").addEventListener("input", renderProgStock);
@@ -2987,21 +2987,21 @@ function openProgItem(id) {
       <div class="field narrow"><label for="piYear">Program year</label><input id="piYear" type="number" min="2000" max="2100" inputmode="numeric" value="${i.program_year || ""}" placeholder="Optional"></div>
     </div>
     <div class="row">
-      <div class="field"><label for="piEmp">Employee price</label><input id="piEmp" type="number" min="0" step="0.01" inputmode="decimal" value="${num(i.employee_price)}" placeholder="What an employee pays"></div>
       <div class="field"><label for="piCost">Cost</label><input id="piCost" type="number" min="0" step="0.01" inputmode="decimal" value="${num(i.unit_cost)}" placeholder="What a department is charged"></div>
     </div>
-    <p class="hint">The cost is what a department is charged when the item is given out. The employee price is the rounded price an employee pays, kept for reference: give-outs don't use it. Either can wait until you know it; a give-out asks for the price if the cost is missing.</p>
-    ${sibs.length ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piAll" style="width:18px;height:18px">Also use this name, year and both prices for the other ${sibs.length === 1 ? "item" : `${sibs.length} items`} with style ${esc(i.style_no)}</label>` : ""}
+    <p class="hint">The cost is what a department is charged when the item is given out. Reading an invoice under Add items sets it too. It can wait until you know it: a give-out asks for the price if the cost is missing.</p>
+    ${sibs.length ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piAll" style="width:18px;height:18px">Also use this name, year and cost for the other ${sibs.length === 1 ? "item" : `${sibs.length} items`} with style ${esc(i.style_no)}</label>` : ""}
     ${oh <= 0 ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piHide" style="width:18px;height:18px" ${i.active ? "" : "checked"}>Hide this item (there are none left). Counting some again brings it back.</label>` : ""}
     <div class="btn-row"><button class="btn primary" id="piSave">Save changes</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
   $("piSave").addEventListener("click", async () => {
     const price = (el) => { const v = $(el).value.trim(); return v === "" ? null : Number(v); };
     const year = $("piYear").value.trim() === "" ? null : parseInt($("piYear").value);
-    const shared = { name: $("piName").value.trim(), program_year: year, employee_price: price("piEmp"), unit_cost: price("piCost") };
+    // The employee price is no longer shown or edited (the owner, 2026-12-14): it isn't sent, so the stored one is left as it is.
+    const shared = { name: $("piName").value.trim(), program_year: year, unit_cost: price("piCost") };
     const row = { ...shared, style_no: $("piStyle").value.trim().toUpperCase(), color: $("piColor").value.trim() || null, size: $("piSize").value.trim() || null };
     if ($("piHide")) row.active = !$("piHide").checked;
     if (!row.style_no || !row.name) return toast("Style number and product name are needed.", true);
-    if ([row.employee_price, row.unit_cost].some((v) => v != null && (isNaN(v) || v < 0))) return toast("Prices can't be below zero.", true);
+    if (row.unit_cost != null && (isNaN(row.unit_cost) || row.unit_cost < 0)) return toast("The cost can't be below zero.", true);
     if (year != null && (isNaN(year) || year < 2000 || year > 2100)) return toast("Enter the program year as four digits, or leave it blank.", true);
     const btn = $("piSave"); if (btn.disabled) return; btn.disabled = true;
     let { error } = await sb.from("program_items").update(row).eq("id", id);
@@ -3324,7 +3324,7 @@ function progInvoiceHtml(r) {
       <td class="num">${it ? priceCell(it.unit_cost) : ""}</td>
       <td class="actions"><label style="display:inline-flex;gap:6px;align-items:center;margin-right:8px"><input type="checkbox" data-rskip="${k}" ${l.skip ? "checked" : ""} style="width:18px;height:18px">Skip</label><button class="btn small" data-redit="${k}">Edit</button></td></tr>`;
   }).join("");
-  return `<p><strong>Invoice read.</strong> It sets each item's <strong>Cost</strong>, which is what a department is charged. Employee prices don't change, and no stock is added.</p>
+  return `<p><strong>Invoice read.</strong> It sets each item's <strong>Cost</strong>, which is what a department is charged. No stock is added.</p>
     <div class="row">${prField("vendor", "Vendor", h.vendor)}${prField("invoice_no", "Invoice number", h.invoice_no, "", "field narrow")}${prField("date", "Date", h.date, 'type="date"', "field narrow")}
       ${prField("total", "Invoice total", h.total, 'type="number" min="0" step="0.01" inputmode="decimal"', "field narrow")}${prField("setup_fees", "Set-up fees", h.setup_fees, 'type="number" min="0" step="0.01" inputmode="decimal"', "field narrow")}</div>
     ${c.decoration_total ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="prDeco" ${r.decoOn ? "checked" : ""} style="width:18px;height:18px">Add the logo charges (${money(c.decoration_total)}) to cost, spread ${c.grouped ? "over each order's own pieces" : "equally over every piece"}</label>` : ""}
@@ -3408,7 +3408,6 @@ async function saveProgInvoice() {
   openModal(`<div class="co-done"><strong>✓ Invoice saved</strong><div class="sub">${esc([header.vendor, header.invoice_no].filter(Boolean).join(" · "))}</div></div>
     <p>${data.already_saved ? "This invoice had already been saved, so nothing changed a second time." : `Cost set on ${plural(data.costs_set, "item")}${data.items_created ? `. ${plural(data.items_created, "new item")} added, with nothing on hand` : ""}.`}</p>
     ${(data.kept || []).length ? `<p class="hint">${plural(data.kept.length, "item keeps", "items keep")} the cost from an invoice with a later date${kept.length ? `: ${esc(kept.join(", "))}` : ""}.</p>` : ""}
-    <p class="hint">Employee prices were not changed. Set them with Edit on the Inventory list.</p>
     ${header.total != null && P.reportsReady ? `<p class="hint">For accounting: once this order's pieces have been given out, make the invoice's coding report with <strong>Paperwork → Report</strong>.</p>` : ""}
     <div class="btn-row"><button class="btn primary block" onclick="closeModal()">Done</button></div>`);
 }

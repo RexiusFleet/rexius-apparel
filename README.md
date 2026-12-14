@@ -533,10 +533,8 @@ This is stages 1 and 2 of three. Stage 2 (2026-12-14) reads the vendor's packing
 
 ### What it keeps
 
-- **Items.** One item per vendor style number, colour and size, made as you count. Each has one count, a product name and, optionally, a program year and two prices:
-  - **Cost**: what a department is charged when the item is given out. It can be a little more or less than the employee price.
-  - **Employee price**: the rounded price an employee pays. It is kept for reference: give-outs don't use it (since 2026-12-14).
-  Either price can wait until you know it. *Show → Missing a price* lists items in stock without one.
+- **Items.** One item per vendor style number, colour and size, made as you count. Each has one count, a product name and, optionally, a program year and a **Cost**: what a department is charged when the item is given out. The cost can wait until you know it, and reading an invoice sets it. *Show → Missing a cost* lists items in stock without one.
+  - Items also had an **Employee price**, the rounded price an employee pays, until 2026-12-14. It was taken off the page with the *Employee pays* give-out, because nothing uses it. Prices already typed are still in the database (`program_items.employee_price`), and nothing in the page shows or changes them.
 - **Give-outs.** Who received it (a typed name and their department), which item, how many, how it was charged and at what price.
 
 It doesn't record which box or shelf a piece is in (since 2026-12-10; the first version did, for a few hours).
@@ -573,7 +571,7 @@ A made-up example: one box holds Sample Polo (style ZZ100), Navy, 4 in M and 2 i
 - **The same order again.** A second slip with the same vendor and order number asks *Receive it again?* first. Say yes only for a real second box.
 - **Costs.** A packing slip never sets a cost or a price.
 
-**An invoice sets Cost**, which is what a department is charged. It adds no stock and never changes an employee price.
+**An invoice sets Cost**, which is what a department is charged. It adds no stock.
 
 1. The review lists each garment line with its quantity, garment price, share of the logo charges and the **new cost** (garment plus logos), next to the cost the item has now. Logo charges (embroidery, screen printing) are spread equally over the pieces; untick the box to leave them out. Change any cost by typing over it, or tick **Skip** to leave an item's cost alone.
 2. Check the vendor, invoice number, date, total and set-up fees. The line under the table adds everything up and says whether it matches the invoice total.
@@ -636,10 +634,10 @@ The arithmetic is in `apparel.program_coding_report(document, save)`, which retu
 
 ### Inventory
 
-**Employee Apparel → Inventory** lists each item with how many are on hand and both prices, with pieces, items and value at cost at the top.
+**Employee Apparel → Inventory** lists each item with how many are on hand and its cost, with pieces, items and value at cost at the top.
 
 - **Adjust** sets an item's count to what is actually there, with an optional reason. The database works out the difference from the count at that moment, so saving it twice changes nothing. It also shows when the item was last counted. To add more, use Add items instead.
-- **Edit** changes an item's details and prices. A tick box copies the name, year and both prices to every other colour and size of the same style number. An item with none left can be hidden; counting some again brings it back.
+- **Edit** changes an item's details and cost. A tick box copies the name, year and cost to every other colour and size of the same style number. An item with none left can be hidden; counting some again brings it back.
 
 ### Test mode
 
