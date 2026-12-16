@@ -915,7 +915,7 @@ test("the newest SQL files really are safe to re-run", async () => {
   // An item taken back out of side inventory in the app stays out when these files are run again.
   const fleet = (await s.one("select id from apparel.items where side limit 1")).id;
   await s.q("update apparel.items set side = false, reorder_threshold = 4 where id = $1", [fleet]);
-  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210180000_employee_apparel_no_boxes", "20261214120000_employee_apparel_paperwork", "20261214200000_employee_apparel_coding_reports", "20261214230000_employee_apparel_program_year"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
+  for (const f of ["20261127120000_checkout_cost_from_database", "20261202120000_block_repeat_packing_slips", "20261202150000_keep_newer_invoice_costs", "20261202170000_count_vendor_match_uses", "20261202210000_split_checkouts_across_coding_reports", "20261202230000_lock_coded_invoice_figures", "20261203120000_no_checkout_below_zero", "20261203150000_checkout_department_check", "20261203170000_no_delete_below_zero", "20261206120000_record_counts", "20261207120000_refuse_repeat_invoices", "20261209120000_rexius_signin", "20261210180000_employee_apparel_no_boxes", "20261214120000_employee_apparel_paperwork", "20261214200000_employee_apparel_coding_reports", "20261214230000_employee_apparel_program_year", "20261216120000_item_photos"]) assert.equal(await rerun(db, f), null, `${f} re-runs cleanly`);
   assert.equal(await onHand(), 5);
   assert.deepEqual(await s.one("select side, reorder_threshold from apparel.items where id = $1", [fleet]), { side: false, reorder_threshold: 4 });
 });
@@ -1508,6 +1508,112 @@ test("Employee Apparel program year: a packing slip and an invoice work in the y
   assert.equal(await rerun(db, "20261214230000_employee_apparel_program_year"), null);
   await receive(await doc("packing_slip"), [polo("L", 1, { program_year: 2028 })], { header: { order_no: "SO-3" } });
   assert.deepEqual((await rows()).filter((r) => r[0] === "L"), [["L", 2027, 5, 16.5], ["L", 2028, 1, null]]);
+});
+
+// Item photos (the owner, 2026-12-16): one per style number and colour, their files in a bucket of their own.
+function photoHelpers(s) {
+  const path = (n, test = false) => `program/${test ? "test/" : ""}00000000-0000-4000-8000-${String(n).padStart(12, "0")}.jpg`;
+  const set = async (color, n, { test = false, style = "ZZ100", scope = "program", file } = {}) =>
+    (await s.one("select apparel.set_item_photo($1, $2, $3, $4, $5) r", [scope, style, color, file ?? path(n, test), test])).r;
+  // Each photo as [style number, colour, which file, test]
+  const photos = async () => (await s.q("select item_key, color, file_path, is_test from apparel.item_photos order by is_test, upper(item_key), lower(coalesce(color, ''))"))
+    .map((r) => [r.item_key.toUpperCase(), (r.color || "").toLowerCase(), Number(r.file_path.slice(-16, -4)), r.is_test]);
+  return { path, set, photos };
+}
+
+test("Item photos: a style and colour has one photo, replacing it hands back the old file, and only admins can change them", async () => {
+  const { s, admin, pat, add, polo } = await programSetup();
+  const { path, set, photos } = photoHelpers(s);
+  await add([polo("M", 3), polo("L", 1, { program_year: 2027 }), { ...polo("M", 1), color: "Black" }]);
+
+  const first = await set("Navy", 1);
+  assert.equal(first.old_path, null);
+  assert.deepEqual(await set("Navy", 1), { id: first.id, old_path: null }, "the same save sent twice changes nothing");
+  assert.deepEqual(await photos(), [["ZZ100", "navy", 1, false]]);
+  // Replacing it, however the style and colour are typed, keeps one photo and says which file to delete.
+  assert.deepEqual(await set(" navy ", 2, { style: "zz100" }), { id: first.id, old_path: path(1) });
+  assert.deepEqual(await photos(), [["ZZ100", "navy", 2, false]]);
+  // Another colour of the style has its own.
+  const black = await set("Black", 3);
+  assert.deepEqual(await photos(), [["ZZ100", "black", 3, false], ["ZZ100", "navy", 2, false]]);
+
+  // Only for a style and colour there is an item of, and only a file where the page puts them.
+  assert.match(await s.fails(() => set("Red", 4)), /no Employee Apparel item with that style number and colour/);
+  assert.match(await s.fails(() => set("Navy", 4, { style: "" })), /needs the item's style number/);
+  for (const file of ["program/photo.jpg", "program/../" + path(4), "apparel-invoices/" + path(4), path(4).replace(".jpg", ".png"), path(4, true), ""])
+    assert.match(await s.fails(() => set("Navy", 4, { file })), /not where it should be/, `file ${file}`);
+  assert.match(await s.fails(() => set("Navy", 4, { test: true, file: path(4) })), /not where it should be/, "a test photo can't sit with the real ones");
+  assert.match(await s.fails(() => set("Navy", 4, { scope: "hivis", file: "hivis/" + path(4).slice(8) })), /Employee Apparel items only so far/);
+  assert.match(await s.fails(() => s.q("insert into apparel.item_photos (scope, item_key, file_path) values ('other', 'A', 'x')")), /item_photos_scope_check|violates check/);
+  assert.match(await s.fails(() => s.q("insert into apparel.item_photos (scope, item_key, color, file_path) values ('program', 'zz100', 'NAVY', 'x')")), /item_photos_subject_key/, "never two for one style and colour");
+  assert.deepEqual(await photos(), [["ZZ100", "black", 3, false], ["ZZ100", "navy", 2, false]], "nothing changed");
+
+  // Checkout users see none and change none.
+  await s.as(pat, async () => {
+    assert.equal((await s.q("select 1 from apparel.item_photos")).length, 0);
+    assert.match(await s.fails(() => set("Navy", 5)), /Only admins/);
+    assert.match(await s.fails(() => s.q("select apparel.remove_item_photo($1)", [first.id])), /Only admins/);
+    assert.match(await s.fails(() => s.q("select apparel.clear_test_item_photos('program')")), /Only admins/);
+  });
+  // An admin reads them from the page, and changes them only through the functions.
+  await s.as(admin, async () => {
+    assert.equal((await s.q("select 1 from apparel.item_photos")).length, 2);
+    assert.match(await s.fails(() => s.q("insert into apparel.item_photos (scope, item_key, file_path) values ('program', 'ZZ100', 'x')")), /permission denied/);
+    assert.match(await s.fails(() => s.q("update apparel.item_photos set file_path = 'x'")), /permission denied/);
+    assert.match(await s.fails(() => s.q("delete from apparel.item_photos")), /permission denied/);
+    assert.deepEqual((await s.one("select apparel.remove_item_photo($1) r", [black.id])).r, { removed: true, file_path: path(3) });
+    assert.deepEqual((await s.one("select apparel.remove_item_photo($1) r", [black.id])).r, { removed: false, file_path: null }, "already gone");
+  });
+  assert.deepEqual(await photos(), [["ZZ100", "navy", 2, false]]);
+
+  // The bucket: photos open by their exact link, small JPEG files only, and everything else on it is for admins.
+  assert.deepEqual(await s.one("select public, file_size_limit::int as max, allowed_mime_types as types from storage.buckets where id = 'apparel-photos'"), { public: true, max: 1048576, types: ["image/jpeg"] });
+  assert.equal((await s.one("select public from storage.buckets where id = 'apparel-invoices'")).public, false, "paperwork stays private");
+  const rules = await s.q("select cmd, qual, with_check from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'apparel_photos_%' order by cmd");
+  assert.deepEqual(rules.map((r) => r.cmd), ["DELETE", "INSERT", "SELECT", "UPDATE"]);
+  for (const r of rules) assert.match(`${r.qual || ""} ${r.with_check || ""}`, /apparel-photos.*is_admin\(\)/s, `${r.cmd} is for admins, on this bucket only`);
+});
+
+test("Item photos: test and real are kept apart, clearing test photos leaves real ones, and a photo follows a renamed style or colour", async () => {
+  const { db, s, admin, add, polo, itemId } = await programSetup();
+  const { path, set, photos } = photoHelpers(s);
+  await add([polo("M", 3), polo("L", 2)]);
+  await add([polo("M", 1)], { test: true });
+  await set("Navy", 1);
+  await set("Navy", 2, { test: true });
+  assert.deepEqual(await photos(), [["ZZ100", "navy", 1, false], ["ZZ100", "navy", 2, true]], "the same style and colour has one on each side of test mode");
+
+  // Clearing test data takes the test photos and hands back their files; real ones stay.
+  assert.deepEqual((await s.one("select apparel.clear_test_item_photos('program') r")).r, { file_paths: [path(2, true)] });
+  assert.deepEqual((await s.one("select apparel.clear_test_item_photos('program') r")).r, { file_paths: [] });
+  assert.deepEqual(await photos(), [["ZZ100", "navy", 1, false]]);
+
+  // Edit changes one size's colour: the other size is still Navy, so the photo stays with Navy.
+  const [m, l] = [await itemId("M"), await itemId("L")];
+  const edit = (id, set) => s.as(admin, () => s.q(`update apparel.program_items set ${Object.keys(set).map((k, n) => `${k} = $${n + 2}`).join(", ")} where id = $1`, [id, ...Object.values(set)]));
+  await edit(m, { color: "Dark Navy" });
+  assert.deepEqual(await photos(), [["ZZ100", "navy", 1, false]]);
+  // Capitals alone are not a change.
+  await edit(l, { color: "NAVY", name: "Sample Polo II" });
+  assert.deepEqual(await photos(), [["ZZ100", "navy", 1, false]]);
+  // The last Navy one changes too: now the photo goes with them.
+  await edit(l, { color: "Dark Navy" });
+  assert.deepEqual(await photos(), [["ZZ100", "dark navy", 1, false]]);
+  // A style number put right on every size at once takes the photo with it.
+  await s.as(admin, () => s.q("update apparel.program_items set style_no = 'ZZ101' where style_no = 'ZZ100' and not is_test"));
+  assert.deepEqual(await photos(), [["ZZ101", "dark navy", 1, false]]);
+
+  // Where the new style and colour already have a photo, both are left as they are.
+  await add([{ ...polo("S", 1), style_no: "ZZ101", color: "Black" }]);
+  await set("Black", 3, { style: "ZZ101" });
+  const sId = await itemId("S");
+  await edit(sId, { color: "Dark Navy" });
+  assert.deepEqual(await photos(), [["ZZ101", "black", 3, false], ["ZZ101", "dark navy", 1, false]]);
+
+  // Run again, the file keeps every photo and still works.
+  assert.equal(await rerun(db, "20261216120000_item_photos"), null);
+  assert.deepEqual(await photos(), [["ZZ101", "black", 3, false], ["ZZ101", "dark navy", 1, false]]);
+  assert.deepEqual(await set("Dark Navy", 4, { style: "ZZ101" }), { id: (await s.one("select id from apparel.item_photos where file_path = $1", [path(4)])).id, old_path: path(1) });
 });
 
 test("Employee Apparel: taking the boxes out keeps every item's count, and the first file can't be run again by mistake", async () => {

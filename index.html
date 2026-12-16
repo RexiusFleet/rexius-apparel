@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
-<meta name="app-version" content="20261214180113">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
+<meta name="app-version" content="20261216160350">   <!-- set on every commit by .githooks/pre-commit; open apps reload when it changes -->
 <title>Rexius Apparel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -388,6 +388,21 @@ tr.jump-hit td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 .prog-year { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
 .prog-year label { font-weight: 600; margin: 0; }
 .prog-year select { width: auto; min-width: 150px; min-height: 40px; }
+/* Item photos: a small picture beside an item's name. The whole picture always fits, on white, so a wide vendor image is never cut off. */
+.thumb { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--mute); overflow: hidden; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; line-height: 1; }
+.thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.thumb.borrowed img { opacity: .4; }   /* another colour's photo of the same style */
+.thumb.none { background: var(--inset); border-style: dashed; }
+button.thumb { cursor: zoom-in; }
+button.thumb.none { cursor: pointer; }
+.with-thumb { display: flex; align-items: center; gap: 10px; }
+#progTable td { vertical-align: middle; }   /* a row with a picture is taller: keep its other cells level with the name */
+@media (max-width: 560px) { .with-thumb { gap: 8px; } .with-thumb .thumb { flex-basis: 36px; width: 36px; height: 36px; } }   /* a little smaller on a phone, to leave the name room */
+.with-thumb > :last-child { flex: 1; min-width: 0; }
+.photo-big { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto 12px; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.photo-edit { display: flex; gap: 14px; align-items: flex-start; margin: 4px 0 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.photo-edit .thumb { flex-basis: 96px; width: 96px; height: 96px; }
+.photo-edit .btn { margin: 0 6px 6px 0; }
 .prog-lines td { vertical-align: middle; }
 .prog-lines input { min-height: 40px; padding: 4px 8px; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--field); }
 .prog-lines input[type=number] { width: 88px; text-align: right; }
@@ -2827,6 +2842,7 @@ const P = {
   year: "all", addYearSet: false,   // the program year shown ("all", "none" or a year), and whether Add items' year box has been set
   docs: [], docPieces: {}, docCosts: {}, docsReady: true,   // paperwork read here, and what each one did
   docReports: {}, reportsReady: true, coding: null,   // which invoices have a saved coding report, and the report on screen
+  photos: [], photosReady: false, photoBusy: false,   // item photos, one per style number and colour; not ready until their SQL file has run
   read: null, reading: false,   // the packing slip or invoice under review: { doc, state, type, header, requestId, lines (invoice) … }
   // lines: { item_id (null for a new item), style_no, name, color, size, qty, cost }. cost is "" unless the line sets one:
   // a new item's cost, or a different cost typed for an item that exists. From a packing slip they also carry
@@ -2835,9 +2851,67 @@ const P = {
   count: { requestId: null, lines: [] },
   give: { requestId: null, lines: [], chargeDeptPicked: false }   // lines: { item_id, qty, price, typed }
 };
+const PROG_PHOTO_SETUP_MSG = "Item photos need their database update: run supabase/migrations/20261216120000_item_photos.sql in the SQL Editor (README, Employee Apparel Program).";
 const PROG_DOCS_SETUP_MSG = "Reading packing slips and invoices here needs its database update: run supabase/migrations/20261214120000_employee_apparel_paperwork.sql in the SQL Editor (README, Employee Apparel Program).";
 const progMissing = (error) => !!error && ["PGRST205", "PGRST202", "PGRST204", "42P01", "42883", "42703"].includes(error.code);   // the SQL hasn't been run yet
 const progFail = (error, ctx) => (progMissing(error) ? toast(PROG_SETUP_MSG, true) : fail(error, ctx));
+/* ---------- Item photos ----------
+   A small picture of a garment, shown beside its name (the owner, 2026-12-16). Built for Employee Apparel first: the
+   helpers down to thumbHtml() take a scope and know nothing about the program, so high-vis can use them as they are.
+   One photo covers a style number and colour, whatever the size or program year. The files sit in their own bucket and
+   open by their exact link, so a thumbnail is an ordinary <img> that the phone keeps a copy of. */
+const PHOTO_BUCKET = "apparel-photos", PHOTO_MAX_SIDE = 600;
+const photoKey = (key, color) => `${String(key || "").trim().toUpperCase()}|${String(color || "").trim().toLowerCase()}`;
+const photoUrl = (path) => sb.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
+// Makes a picture small before it is uploaded: at most PHOTO_MAX_SIDE on its long side, a JPEG on white, about 50 KB.
+// Nothing is cropped, so a wide vendor picture stays wide.
+async function shrinkItemPhoto(file) {
+  let src;
+  try { src = await decodeImage(file); } catch (_) { throw new Error("That picture couldn't be opened. Try a JPEG or PNG, or take a photo instead."); }
+  const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
+  if (!sw || !sh) throw new Error("That picture couldn't be opened. Try a JPEG or PNG, or take a photo instead.");
+  const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(sw, sh)), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);   // a see-through background becomes white, not black
+  g.imageSmoothingQuality = "high"; g.drawImage(src, 0, 0, c.width, c.height);
+  if (src.close) src.close();
+  const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.82));
+  if (!blob) throw new Error("That picture couldn't be made smaller. Try another one.");
+  return blob;
+}
+// Adds or replaces the photo of a style number and colour. The file goes up first, under a new random name, and is then
+// recorded. A save that fails takes its file back, and a replaced photo's old file is deleted.
+async function saveItemPhoto(scope, itemKey, color, file, test) {
+  if (!isImageFile(file)) throw new Error("Choose a picture: a JPEG or PNG, or a photo from the camera.");
+  const blob = await shrinkItemPhoto(file), path = `${scope}/${test ? "test/" : ""}${newRequestId()}.jpg`, store = sb.storage.from(PHOTO_BUCKET);
+  // A new name every time, so a replaced photo is never served from a phone's old copy, and each can be kept for a year.
+  const up = await store.upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
+  if (up.error) throw up.error;
+  let data, error;
+  try { ({ data, error } = await sb.rpc("set_item_photo", { p_scope: scope, p_item_key: itemKey, p_color: color || "", p_file_path: path, p_test: test })); } catch (e) { error = e; }
+  if (error) {
+    // The answer may only have been lost on the way back. The file is taken back only once it's certain nothing points to it.
+    let seen; try { seen = await sb.from("item_photos").select("id").eq("file_path", path); } catch (_) { seen = { error: true }; }
+    if (!seen.error && seen.data.length) return { id: seen.data[0].id };
+    if (!seen.error) { const rm = await store.remove([path]); if (rm.error) console.warn("A photo that wasn't saved left its file behind", path, rm.error); }
+    throw error;
+  }
+  if (data.old_path) { const rm = await store.remove([data.old_path]); if (rm.error) console.warn("Photo replaced but its old file was not removed", data.old_path, rm.error); }
+  return data;
+}
+async function removeItemPhoto(id) {
+  const { data, error } = await sb.rpc("remove_item_photo", { p_id: id });
+  if (error) throw error;
+  if (data.file_path) { const rm = await sb.storage.from(PHOTO_BUCKET).remove([data.file_path]); if (rm.error) console.warn("Photo removed but its file was not", data.file_path, rm.error); }
+}
+// A thumbnail: the picture, one borrowed from another colour (faded), or an empty box. `attrs` makes it a button.
+function thumbHtml(photo, label, attrs = "") {
+  const cls = `thumb${photo ? (photo.borrowed ? " borrowed" : "") : " none"}`;
+  const inside = photo ? `<img src="${esc(photoUrl(photo.file_path))}" alt="" loading="lazy" decoding="async">` : attrs ? "+" : "";
+  return attrs ? `<button type="button" class="${cls}" ${attrs} aria-label="${photo ? "Photo of" : "Add a photo of"} ${esc(label)}">${inside}</button>` : `<span class="${cls}" aria-hidden="true">${inside}</span>`;
+}
+
 const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID()
   : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
 // One item per style number, colour, size and program year (the owner, 2026-12-14): the same garment in two years is two
@@ -2869,12 +2943,13 @@ const priceCell = (v) => (v == null ? `<span class="sub">Not set</span>` : money
 const pieces = (n) => `${n} piece${n === 1 ? "" : "s"}`;
 const progDepts = () => S.departments.filter((d) => d.active && rowInScope(d));
 // Anything typed and not yet saved, so the app doesn't reload itself onto a new version in the middle of it.
-const progBusy = () => P.count.lines.length > 0 || P.give.lines.length > 0 || !!P.read || P.reading;
+const progBusy = () => P.count.lines.length > 0 || P.give.lines.length > 0 || !!P.read || P.reading || P.photoBusy;   // a photo being saved holds off an update of the app too
 
 function resetProgram() {
   // A document under review is let go, not deleted: its file stays under Paperwork, where it can be read again.
   Object.assign(P, { items: [], stock: [], recent: [], history: null, loaded: false, saving: false,
     docs: [], docPieces: {}, docCosts: {}, docsReady: true, read: null, docReports: {}, reportsReady: true, coding: null, addYearSet: false,
+    photos: [], photosReady: false, photoBusy: false,
     count: { requestId: null, lines: [] }, give: { requestId: null, lines: [], chargeDeptPicked: false } });
   try { sessionStorage.removeItem(PROG_DRAFT_KEY); } catch (_) {}
   ["pcStyle", "pcProdName", "pcColor", "pcSize", "pcCount", "pcCost", "pcYear", "pgName", "pgNotes", "pgSearch", "progSearch", "phSearch"].forEach((id) => { $(id).value = ""; });
@@ -2899,7 +2974,11 @@ async function loadProgram() {
     fetchAll(() => sb.from("program_cost_updates").select("id, document_id").order("id"))
   ]);
   // Coding reports load on their own too: until their SQL file has run, invoices simply have no Report button.
-  const cr = bad3([it, st, rc]) ? null : await fetchAll(() => sb.from("program_coding_reports").select("id, document_id").order("id"));
+  // So do photos: until their SQL file has run, the lists simply have no pictures.
+  const [cr, ph] = bad3([it, st, rc]) ? [null, null] : await Promise.all([
+    fetchAll(() => sb.from("program_coding_reports").select("id, document_id").order("id")),
+    fetchProgPhotos(test)
+  ]);
   if (test !== S.testMode || !isAdmin()) return;   // test mode was switched while it loaded
   const bad = [it, st, rc].find((r) => r.error);
   // Stock still listed by box means the second SQL file hasn't been run.
@@ -2928,6 +3007,7 @@ async function loadProgram() {
   P.reportsReady = !docBad && !cr.error; P.docReports = {};
   if (P.reportsReady) cr.data.forEach((x) => { P.docReports[x.document_id] = x.id; });
   else if (!docBad && !progMissing(cr.error)) fail(cr.error, "Couldn't load the Employee Apparel coding reports");
+  setProgPhotos(ph);
   if (!P.loaded) {
     restoreCountDraft();
     // Add items starts on the year being shown, or the newest one there is.
@@ -2944,6 +3024,72 @@ async function loadProgram() {
   renderProgram();
 }
 const bad3 = (list) => list.some((r) => r.error);
+const fetchProgPhotos = (test) => fetchAll(() => sb.from("item_photos").select("id, item_key, color, file_path").eq("scope", "program").eq("is_test", test).order("id"));
+function setProgPhotos(res) {
+  P.photosReady = !!res && !res.error;
+  P.photos = P.photosReady ? res.data : [];
+  if (res && res.error && !progMissing(res.error)) fail(res.error, "Couldn't load the Employee Apparel photos");
+  P.photoByKey = new Map(P.photos.map((x) => [photoKey(x.item_key, x.color), x]));
+  // The one a colour with no photo of its own borrows: the style's first by colour name, so it is always the same one.
+  P.photoByStyle = new Map();
+  [...P.photos].sort((a, b) => String(a.color || "").localeCompare(String(b.color || ""))).forEach((x) => { const k = x.item_key.trim().toUpperCase(); if (!P.photoByStyle.has(k)) P.photoByStyle.set(k, x); });
+}
+// The photo to show for an item: its own style and colour's, or failing that another colour's of the same style, which
+// is shown faded (the owner, 2026-12-16).
+function progPhoto(it) {
+  if (!it || !P.photos.length) return null;
+  const own = P.photoByKey.get(photoKey(it.style_no, it.color));
+  if (own) return { ...own, borrowed: false };
+  const other = P.photoByStyle.get(String(it.style_no).trim().toUpperCase());
+  return other ? { ...other, borrowed: true } : null;
+}
+const colourWords = (c) => (c ? `the ${c} one` : "the one with no colour");
+// An item's name with its thumbnail in front. In a list, the picture opens larger and an empty box opens Edit, where one is added.
+function withThumb(it, inner, tap = "") {
+  if (!P.photosReady) return inner;
+  const ph = progPhoto(it), attrs = !tap ? "" : ph ? `data-pphoto="${it.id}"` : tap === "edit" ? `data-pedit="${it.id}"` : "";
+  return `<span class="with-thumb">${thumbHtml(ph, progLabel(it), attrs)}<span>${inner}</span></span>`;
+}
+function openProgPhoto(id) {
+  const it = progItem(id), ph = progPhoto(it); if (!ph) return;
+  openModal(`<h2>${esc(progName(it))}</h2>
+    <img class="photo-big" src="${esc(photoUrl(ph.file_path))}" alt="Photo of ${esc(progName(it))}">
+    <p class="hint">Style ${esc(it.style_no)}. ${ph.borrowed ? `This is ${esc(colourWords(ph.color))}: ${esc(colourWords(it.color))} has no photo of its own yet.` : "One photo covers every size and program year of this style and colour."}</p>
+    <div class="btn-row"><button class="btn" id="ppEdit">${ph.borrowed ? "Add its own photo" : "Change photo"}</button><button class="btn primary" onclick="closeModal()">Close</button></div>`);
+  $("ppEdit").addEventListener("click", () => openProgItem(id));
+}
+// The Photo part of Edit. A photo is saved as soon as it is chosen, apart from the item's other details.
+function renderProgItemPhoto(id) {
+  const box = $("piPhoto"), i = progItem(id); if (!box) return;
+  if (!i || !P.photosReady) { box.innerHTML = ""; return; }
+  const ph = progPhoto(i), own = !!ph && !ph.borrowed, what = `${i.style_no}${i.color ? ` in ${i.color}` : ""}`;
+  box.innerHTML = `<div class="photo-edit">${thumbHtml(ph, progName(i))}
+    <div><strong>Photo</strong>
+      <p class="hint" style="margin:2px 0 10px">${own ? `This photo covers every size and program year of ${esc(what)}.` : ph ? `Borrowed from ${esc(colourWords(ph.color))}, shown faded, until ${esc(what)} has its own.` : `None yet. One photo covers every size and program year of ${esc(what)}.`} A photo is saved as soon as you choose it.</p>
+      <button class="btn small" id="piPhotoFile">${own ? "Replace with a picture" : "Choose a picture"}</button><button class="btn small" id="piPhotoCam">Take a photo</button>${own ? `<button class="btn small" id="piPhotoRemove">Remove photo</button>` : ""}
+      <input id="piPhotoPick" type="file" accept="image/*" style="display:none"><input id="piPhotoShoot" type="file" accept="image/*" capture="environment" style="display:none">
+    </div></div>`;
+  const lock = (on) => { P.photoBusy = on; ["piPhotoFile", "piPhotoCam", "piPhotoRemove"].forEach((b) => { if ($(b)) $(b).disabled = on; }); };
+  // The lists and this box are drawn again from fresh photos; the rest of Edit, with anything typed in it, is left alone.
+  const refresh = async () => { const test = S.testMode, res = await fetchProgPhotos(test); if (test !== S.testMode) return; setProgPhotos(res); renderProgStock(); renderGive(); if ($("pgList").style.display !== "none") renderGiveList(); renderProgItemPhoto(id); };
+  const save = async (file) => {
+    if (!file || P.photoBusy) return;
+    lock(true); $("piPhotoFile").textContent = "Saving…";
+    try { await saveItemPhoto("program", i.style_no, i.color, file, S.testMode); toast("Photo saved"); }
+    catch (e) { progMissing(e) ? toast(PROG_PHOTO_SETUP_MSG, true) : fail(e, "Couldn't save the photo"); }
+    P.photoBusy = false; await refresh();
+  };
+  $("piPhotoFile").addEventListener("click", () => $("piPhotoPick").click());
+  $("piPhotoCam").addEventListener("click", () => $("piPhotoShoot").click());
+  ["piPhotoPick", "piPhotoShoot"].forEach((b) => $(b).addEventListener("change", (e) => { const file = e.target.files[0]; e.target.value = ""; save(file); }));
+  if (own) $("piPhotoRemove").addEventListener("click", async () => {
+    if (P.photoBusy || !confirm(`Remove this photo? Every size and program year of ${what} loses it.`)) return;
+    lock(true);
+    try { await removeItemPhoto(ph.id); toast("Photo removed"); }
+    catch (e) { fail(e, "Couldn't remove the photo"); }
+    P.photoBusy = false; await refresh();
+  });
+}
 function renderProgram() { renderProgYear(); renderProgStock(); renderProgRead(); renderCount(); renderGive(); renderProgDocs(); if (P.history) renderProgHistory(); }
 
 $("progNav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showProgSub(b.dataset.prog); });
@@ -2990,7 +3136,7 @@ function renderProgStock() {
   });
   $("progTable").querySelector("tbody").innerHTML = rows.length ? rows.map((i) => {
     const oh = progOnHand(i.id);
-    return `<tr><td>${esc(i.style_no)}</td><td>${esc(progName(i))}${i.program_year ? ` <span class="sub">· ${i.program_year}</span>` : ""}</td><td>${esc(i.size || "")}</td>
+    return `<tr><td>${esc(i.style_no)}</td><td>${withThumb(i, `${esc(progName(i))}${i.program_year ? ` <span class="sub">· ${i.program_year}</span>` : ""}`, "edit")}</td><td>${esc(i.size || "")}</td>
       <td class="num"><strong>${oh}</strong></td><td class="num">${priceCell(i.unit_cost)}</td>
       <td class="actions">${oh > 0 ? `<button class="btn small" data-pgive="${i.id}">Give out</button>` : ""}<button class="btn small" data-padjust="${i.id}">Adjust</button><button class="btn small" data-pedit="${i.id}">Edit</button></td></tr>`;
   }).join("") : `<tr><td colspan="6" class="empty">${P.items.length ? "No items match." : `Nothing here yet${S.testMode ? " in test mode" : ""}. Start with Add items.`}</td></tr>`;
@@ -2999,6 +3145,7 @@ function renderProgStock() {
 $("progSearch").addEventListener("input", renderProgStock);
 $("progShow").addEventListener("change", renderProgStock);
 $("progTable").addEventListener("click", (e) => {
+  const ph = e.target.closest("[data-pphoto]"); if (ph) return openProgPhoto(ph.dataset.pphoto);
   const g = e.target.closest("[data-pgive]"); if (g) return startGiveOut(g.dataset.pgive);
   const a = e.target.closest("[data-padjust]"); if (a) return openProgAdjust(a.dataset.padjust);
   const b = e.target.closest("[data-pedit]"); if (b) openProgItem(b.dataset.pedit);
@@ -3049,7 +3196,9 @@ function openProgItem(id) {
     <p class="hint">The cost is what a department is charged when the item is given out. Reading an invoice under Add items sets it too. It can wait until you know it: a give-out asks for the price if the cost is missing. The same style, colour and size can be in more than one program year, each as its own item.</p>
     ${sibs.length ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piAll" style="width:18px;height:18px">Also use this name, year and cost for the other ${sibs.length === 1 ? "item" : `${sibs.length} items`} with style ${esc(i.style_no)} ${i.program_year ? `in ${i.program_year}` : "and no year"}</label>` : ""}
     ${oh <= 0 ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="piHide" style="width:18px;height:18px" ${i.active ? "" : "checked"}>Hide this item (there are none left). Counting some again brings it back.</label>` : ""}
+    <div id="piPhoto"></div>
     <div class="btn-row"><button class="btn primary" id="piSave">Save changes</button><button class="btn" onclick="closeModal()">Cancel</button></div>`);
+  renderProgItemPhoto(id);
   $("piSave").addEventListener("click", async () => {
     const price = (el) => { const v = $(el).value.trim(); return v === "" ? null : Number(v); };
     const year = $("piYear").value.trim() === "" ? null : parseInt($("piYear").value);
@@ -3576,7 +3725,7 @@ function renderGiveList() {
   // Only the program year being shown, oldest year first so leftovers go out before newer stock (the owner, 2026-12-14).
   const hits = yearItems().filter((i) => progOnHand(i.id) > 0 && words.every((w) => `${i.style_no} ${i.name} ${i.color || ""} ${i.size || ""} ${i.program_year || ""}`.toLowerCase().includes(w))).sort(byOldest);
   el.style.display = "";
-  el.innerHTML = hits.length ? hits.slice(0, 60).map((i) => `<button type="button" data-gadd="${i.id}"><strong>${esc(progLabel(i))}</strong> <span class="meta">· ${esc(i.style_no)}${yearTag(i)} · ${progOnHand(i.id)} on hand</span></button>`).join("")
+  el.innerHTML = hits.length ? hits.slice(0, 60).map((i) => `<button type="button" data-gadd="${i.id}">${withThumb(i, `<strong>${esc(progLabel(i))}</strong> <span class="meta">· ${esc(i.style_no)}${yearTag(i)} · ${progOnHand(i.id)} on hand</span>`)}</button>`).join("")
     + (hits.length > 60 ? `<div class="empty">${hits.length - 60} more. Type more to narrow it down.</div>` : "")
     : `<div class="empty">${P.items.length ? "Nothing in stock matches" : "Nothing in stock yet"}${P.year === "all" ? "." : ` ${P.year === "none" ? "among the items with no year" : `in ${P.year}`}. Set Show program year to All years to see the rest.`}</div>`;
 }
@@ -3596,7 +3745,7 @@ function renderGive() {
   $("pgPriceHead").style.display = type === "none" ? "none" : "";
   $("pgTable").querySelector("tbody").innerHTML = P.give.lines.length ? P.give.lines.map((l, n) => {
     const it = progItem(l.item_id);
-    return `<tr><td>${esc(progLabel(it))}<div class="was">${esc(it.style_no)}${yearTag(it)} · ${progOnHand(l.item_id)} on hand</div></td>
+    return `<tr><td>${withThumb(it, `${esc(progLabel(it))}<div class="was">${esc(it.style_no)}${yearTag(it)} · ${progOnHand(l.item_id)} on hand</div>`, "view")}</td>
       <td class="num"><input type="number" min="1" inputmode="numeric" value="${l.qty}" data-gqty="${n}" aria-label="How many"><div class="short" data-gshort="${n}"></div></td>
       ${type === "none" ? "" : `<td class="num"><input type="number" min="0" step="0.01" inputmode="decimal" value="${esc(l.price)}" placeholder="0.00" data-gprice="${n}" aria-label="Price each"></td>`}
       <td class="num" data-gtotal="${n}"></td>
@@ -3635,7 +3784,10 @@ $("pgTable").addEventListener("input", (e) => {
   if (p) { const l = P.give.lines[+p.dataset.gprice]; l.price = p.value.trim(); l.typed = true; }
   if (q || p) renderGiveTotals();
 });
-$("pgTable").addEventListener("click", (e) => { const d = e.target.closest("[data-gdel]"); if (d) { P.give.lines.splice(+d.dataset.gdel, 1); renderGive(); } });
+$("pgTable").addEventListener("click", (e) => {
+  const ph = e.target.closest("[data-pphoto]"); if (ph) return openProgPhoto(ph.dataset.pphoto);
+  const d = e.target.closest("[data-gdel]"); if (d) { P.give.lines.splice(+d.dataset.gdel, 1); renderGive(); }
+});
 function clearGive() {
   P.give = { requestId: null, lines: [], chargeDeptPicked: false };
   ["pgName", "pgNotes", "pgSearch"].forEach((id) => { $(id).value = ""; }); $("pgDept").value = ""; $("pgChargeDept").value = "";
@@ -3885,8 +4037,8 @@ function downloadProgCodingCsv(d) {
 $("progClearTestBtn").addEventListener("click", async () => {
   if (!S.testMode) return;
   if (P.reading || P.saving) return;
-  if (!P.items.length && !P.docs.length) return toast("There's no Employee Apparel test data to clear.");
-  if (!confirm(`Delete every test item (${P.items.length}), test give-out and test packing slip or invoice (${P.docs.length}) in Employee Apparel? Real stock isn't touched.`)) return;
+  if (!P.items.length && !P.docs.length && !P.photos.length) return toast("There's no Employee Apparel test data to clear.");
+  if (!confirm(`Delete every test item (${P.items.length}), test give-out, test packing slip or invoice (${P.docs.length}) and test photo (${P.photos.length}) in Employee Apparel? Real stock and real photos aren't touched.`)) return;
   const btn = $("progClearTestBtn"); btn.disabled = true;
   const { data, error } = await sb.rpc("program_clear_test");
   btn.disabled = false;
@@ -3894,6 +4046,12 @@ $("progClearTestBtn").addEventListener("click", async () => {
   // The test documents' rows are gone; their files go too.
   const paths = (data && data.file_paths) || [];
   if (paths.length) { const rm = await sb.storage.from(INVOICE_BUCKET).remove(paths); if (rm.error) console.warn("Test documents cleared but their files were not removed", rm.error); }
+  // The test photos go the same way: their rows first, then their files.
+  if (P.photosReady) {
+    const gone = await sb.rpc("clear_test_item_photos", { p_scope: "program" }), files = (gone.data && gone.data.file_paths) || [];
+    if (gone.error) console.warn("Test photos were not cleared", gone.error);
+    else if (files.length) { const rm = await sb.storage.from(PHOTO_BUCKET).remove(files); if (rm.error) console.warn("Test photos cleared but their files were not removed", rm.error); }
+  }
   resetProgram(); toast("Employee Apparel test data cleared");
   await loadProgram();
 });
